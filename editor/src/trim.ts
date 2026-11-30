@@ -140,13 +140,15 @@ function subSeg(start: Point, s: Seg, a: number, b: number): { from: Point; seg:
 /** Chain from position u0 to u1 (segment index + fraction; may exceed n on closed paths). */
 export function extract(path: Path, u0: number, u1: number): Path | null {
   const n = path.segs.length;
+  // a chain is never longer than once round the path: anything else is a bad request, never a reason to loop for ever
+  if (!n || !Number.isFinite(u0) || !Number.isFinite(u1) || u1 - u0 > 2 * n) return null;
   const starts = startsOf(path);
   const segs: Seg[] = [];
   let first: Point | null = null;
   for (let k = Math.floor(u0 + 1e-12); k < Math.ceil(u1 - 1e-12); k++) {
     const a = Math.max(u0, k) - k, b = Math.min(u1, k + 1) - k;
     if (b - a < 1e-7) continue;
-    const idx = k % n;
+    const idx = mod(k, n); // k is negative when a closed path is trimmed across its start point
     const { from, seg } = subSeg(starts[idx]!, path.segs[idx]!, a, b);
     if (!first) first = from;
     segs.push(seg);
@@ -225,7 +227,9 @@ export function planTrim(objects: DocObject[], click: Point, tolMm: number): Tri
 
   // exact click position along the chosen segment (cubic-free: single prim)
   const clickT = distToPrim(click, primOf(starts[si]!, path.segs[si]!)[0]!).t;
-  const uc = si + clickT;
+  // Pointing at (or past) the very end of a path gives u = n; keep the click just inside so a boundary always lies after it.
+  // (Without this an open path's far end became Infinity and extract() never finished: the page froze, even on hover.)
+  const uc = Math.min(n - 1e-6, Math.max(1e-6, si + clickT));
 
   // 2. cutters: every segment of every object, tagged with owner
   const cutters: { pi: number; si: number; prim: Prim }[] = [];
@@ -275,6 +279,7 @@ export function planTrim(objects: DocObject[], click: Point, tolMm: number): Tri
     lo = Math.max(...all.filter((b) => b <= uc + 1e-9));
     hi = Math.min(...all.filter((b) => b > uc + 1e-9));
   }
+  if (!Number.isFinite(lo) || !Number.isFinite(hi) || hi <= lo) return null;
 
   const removed = extract(path, lo, hi);
   if (!removed) return null;

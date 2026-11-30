@@ -132,3 +132,79 @@ describe("planTrim: shapes", () => {
     near(end(plan.removed), 10, 0);
   });
 });
+
+describe("planTrim: never hangs at the very end of a line", () => {
+  // A pupil's page froze (four pupils, four PCs): pointing at or just past the free end of an open path put the click at
+  // u = n, so no boundary lay after it, the far end became Infinity and extract() looped for ever (also on hover).
+  it("pointing past the free end of a crossed line trims the end piece", () => {
+    const d = new Doc();
+    const h = d.add(line(20, 0), translation(-10, 0)).id;
+    d.add(line(0, 20), translation(0, -10));
+    const plan = planTrim(d.state.objects, p(11, 0), 2)!;
+    expect(plan.objectId).toBe(h);
+    near(plan.removed.start, 0, 0);
+    near(end(plan.removed), 10, 0);
+  });
+
+  it("pointing just before the start of a line works too", () => {
+    const d = new Doc();
+    const h = d.add(line(20, 0), translation(-10, 0)).id;
+    d.add(line(0, 20), translation(0, -10));
+    const plan = planTrim(d.state.objects, p(-11, 0), 2)!;
+    expect(plan.objectId).toBe(h);
+    near(plan.removed.start, -10, 0);
+    near(end(plan.removed), 0, 0);
+  });
+
+  it("the end of a lone line, and of a two-segment polyline, give an answer", () => {
+    const d = new Doc();
+    d.add(line(20, 0), IDENTITY);
+    expect(planTrim(d.state.objects, p(21, 0), 2)?.keep).toEqual([]);
+    const d2 = new Doc();
+    d2.add({ start: p(0, 0), segs: [{ t: "l", to: p(10, 0) }, { t: "l", to: p(20, 0) }], closed: false }, IDENTITY);
+    const plan = planTrim(d2.state.objects, p(20.5, 0), 2)!;
+    near(end(plan.removed), 20, 0);
+  });
+});
+
+describe("planTrim: many trims in a row always finish", () => {
+  it("random lines, circles and boxes, trimmed again and again, pointing anywhere (ends included)", () => {
+    let seed = 7;
+    const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+    for (let round = 0; round < 20; round++) {
+      const d = new Doc();
+      for (let i = 0; i < 6; i++) d.add(line(5 + rnd() * 60, (rnd() - 0.5) * 60), translation(rnd() * 60, rnd() * 60));
+      d.add(circle(5 + rnd() * 20), translation(30 + rnd() * 20, 30 + rnd() * 20));
+      d.add(rectangle(10 + rnd() * 30, 10 + rnd() * 30), translation(rnd() * 40, rnd() * 40));
+      for (let k = 0; k < 40; k++) {
+        // half the clicks go to a free end of some path, where the freeze happened
+        const objs = d.state.objects;
+        const o = objs[Math.floor(rnd() * objs.length)];
+        let at = p(rnd() * 100 - 10, rnd() * 100 - 10);
+        if (o && rnd() < 0.5) {
+          const m = o.matrix, q = rnd() < 0.5 ? o.path.start : o.path.segs[o.path.segs.length - 1]!.to;
+          at = p(m[0] * q.x + m[2] * q.y + m[4] + (rnd() - 0.5), m[1] * q.x + m[3] * q.y + m[5] + (rnd() - 0.5));
+        }
+        const plan = planTrim(objs, at, 2);
+        if (!plan) continue;
+        for (const kp of [...plan.keep, plan.removed]) expect(kp.segs.length).toBeLessThan(1000);
+        const old = d.get(plan.objectId)!;
+        d.remove([old.id]);
+        for (const kp of plan.keep) d.add(kp, IDENTITY, old.layer);
+      }
+    }
+  });
+});
+
+describe("planTrim: a closed shape trimmed across its start point", () => {
+  it("cuts the arc of a circle that runs through its start (r, 0)", () => {
+    const d = new Doc();
+    const c = d.add(circle(10), IDENTITY).id; // starts at (10, 0)
+    d.add(line(0, 20), translation(8, -10)); // crosses the circle at (8, ±6)
+    const plan = planTrim(d.state.objects, p(10, 0), 1)!;
+    expect(plan.objectId).toBe(c);
+    near(plan.removed.start, 8, -6);
+    near(end(plan.removed), 8, 6);
+    expect(plan.keep).toHaveLength(1);
+  });
+});

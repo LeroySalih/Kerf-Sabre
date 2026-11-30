@@ -70,7 +70,7 @@ class StaffAccount(Base):
     disabled: Mapped[bool] = mapped_column(Boolean, default=False)
     last_login: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    #: `scrypt$n$r$p$salt$hash` (shared 0.2.48). None: no password chosen yet (invited, or signed in by link before passwords).
+    #: `scrypt$n$r$p$salt$hash` (shared 0.2.47). None: no password chosen yet (invited, or signed in by link before passwords).
     password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
     password_set_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     failed_attempts: Mapped[int | None] = mapped_column(Integer, nullable=True, default=0)
@@ -272,7 +272,7 @@ class GroupMember(Base):
 
 
 class JoinRequest(Base):
-    """A pupil asked to join a group (by its join code) and waits for a teacher (shared 0.2.48). IDs only."""
+    """A pupil asked to join a group (by its join code) and waits for a teacher (shared 0.2.47). IDs only."""
 
     __tablename__ = "join_requests"
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)

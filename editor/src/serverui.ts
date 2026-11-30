@@ -30,6 +30,8 @@ export interface ServerUiContext {
   openCutPaths: () => number;
   /** Mark the open ends on the drawing. */
   showOpenPaths: () => void;
+  /** Lines on top of each other: mark them and ask (remove, send anyway, go back). False: go back. */
+  duplicatesCleared: () => Promise<boolean>;
   /** Why the design can't be sent right now (out of bounds, empty...), or null. */
   blocker: () => string | null;
   notify: (msg: string) => void;
@@ -352,6 +354,7 @@ export function initServerUi(ctx: ServerUiContext): ServerUiHandle {
   async function send(): Promise<void> {
     const why = ctx.blocker();
     if (why) { ctx.notify(why); return; }
+    if (!(await ctx.duplicatesCleared())) return;
     // open Cut paths are a warning, not a block: show where they are, and send only if the pupil says so
     let acceptOpen = false;
     const openCut = ctx.openCutPaths();

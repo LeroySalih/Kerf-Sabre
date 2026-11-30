@@ -246,3 +246,36 @@ export function infoDialog(title: string, lines: string[], opts: { intro?: strin
     ok.focus();
   });
 }
+
+/** A warning with several answers (the first is the safe one and has the focus; the last is the main button). Resolves with
+ *  the chosen value, or null for Esc. */
+export function choiceDialog<V extends string>(title: string, lines: string[], choices: { value: V; label: string }[], opts: { intro?: string } = {}): Promise<V | null> {
+  return new Promise((resolve) => {
+    const dlg = document.createElement("dialog");
+    dlg.className = "kdialog";
+    const h = document.createElement("h2");
+    h.textContent = title;
+    dlg.append(h);
+    makeDraggable(dlg, h);
+    if (opts.intro) dlg.append(Object.assign(document.createElement("p"), { textContent: opts.intro }));
+    if (lines.length) {
+      const ul = document.createElement("ul");
+      for (const l of lines) ul.append(Object.assign(document.createElement("li"), { textContent: l }));
+      dlg.append(ul);
+    }
+    const row = document.createElement("div");
+    row.className = "krow";
+    let answer: V | null = null;
+    const buttons = choices.map((c, i) => {
+      const b = Object.assign(document.createElement("button"), { type: "button", textContent: c.label, className: i === choices.length - 1 ? "on" : "" });
+      b.addEventListener("click", () => { answer = c.value; dlg.close(); });
+      return b;
+    });
+    row.append(...buttons);
+    dlg.append(row);
+    document.body.append(dlg);
+    dlg.addEventListener("close", () => { dlg.remove(); resolve(answer); });
+    dlg.showModal();
+    buttons[0]?.focus(); // the safe answer is the default
+  });
+}

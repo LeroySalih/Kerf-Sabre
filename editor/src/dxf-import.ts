@@ -1,5 +1,6 @@
 // DXF import (ASCII). Handles LINE, ARC, CIRCLE, LWPOLYLINE, POLYLINE/VERTEX and SPLINE.
-// Everything is converted to mm. No clean-up here: duplicate/overlap removal and joining are Server work.
+// Everything is converted to mm. Duplicate and overlapping lines are found by dedupe.ts (Check duplicates, and the check
+// before export and sending), not here.
 import type { Point } from "./coords";
 import type { LayerType } from "./doc";
 import { boundsOf, type Path, type Seg } from "./geometry";

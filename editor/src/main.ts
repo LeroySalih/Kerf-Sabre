@@ -13,7 +13,8 @@ import { circularMatrices, linearOffsets, mirrorMatrix, validateCircular, valida
 import { alignDeltas, distributeDeltas, unionBounds, type AlignKind, type Unit } from "./align";
 import { booleanOp, type BoolOp } from "./boolean";
 import { parseClip, serializeClip } from "./clipboard";
-import { openDialog } from "./dialog";
+import { choiceDialog, confirmDialog, openDialog } from "./dialog";
+import { describeDuplicates, findDuplicates, type DuplicateReport } from "./dedupe";
 import { boxNet, validateBoxNet, type BoxNetParams } from "./boxnet";
 import { fingerBox, validateFingerBox, type FingerBoxParams } from "./fingerbox";
 import { kerfTest, testGrid, validateKerfTest, validateTestGrid, type TestGridParams, type TestItem } from "./testgrid";
@@ -336,6 +337,63 @@ function setOpenEnds(on: boolean, say = true): void {
   draw();
 }
 
+// ---- Check duplicates: lines the laser would cut twice, marked in pink (dedupe.ts) ----
+let dupMarks: Path[] = [];
+function drawDupMarks(): void {
+  for (const m of dupMarks) {
+    const g = toPaperPath(m);
+    g.strokeColor = new paper.Color("#ec4899");
+    g.strokeWidth = 6;
+    g.opacity = 0.75;
+    g.strokeCap = "round";
+  }
+}
+function setDupMarks(marks: Path[]): void {
+  dupMarks = marks;
+  document.getElementById("act-dupes")?.classList.toggle("on", marks.length > 0);
+  draw();
+}
+/** Take the duplicates out, in one step (Undo puts them back). */
+function removeDuplicates(r: DuplicateReport): void {
+  edit(() => {
+    doc.convertText(r.fixes.map((f) => f.id)); // a text or spline that loses a line is a plain path from now on
+    for (const f of r.fixes) {
+      const old = doc.get(f.id);
+      if (!old) continue;
+      doc.remove([f.id]);
+      selected.delete(f.id);
+      for (const pc of f.pieces ?? []) {
+        const o = doc.add(pc, IDENTITY, old.layer);
+        o.group = old.group;
+        if (old.settings) o.settings = old.settings;
+      }
+    }
+  });
+  setDupMarks([]);
+}
+const removedDupText = (r: DuplicateReport) => `Removed ${r.shapes + r.lines} duplicate${r.shapes + r.lines === 1 ? "" : "s"}. Undo puts ${r.shapes + r.lines === 1 ? "it" : "them"} back.`;
+/** The Check duplicates button: mark them, then offer to remove them. */
+async function checkDuplicates(): Promise<void> {
+  if (dupMarks.length) { setDupMarks([]); return; } // pressed again: hide the marks
+  const r = findDuplicates(doc.state.objects);
+  if (!r.fixes.length) { notify(describeDuplicates(r)); return; }
+  setDupMarks(r.marks);
+  const ok = await confirmDialog("Duplicate lines", [describeDuplicates(r)], { intro: "Lines placed on top of each other are cut twice: more scorching, a wider cut and extra time.", ok: "Remove duplicates", cancel: "Leave them" });
+  if (ok) { removeDuplicates(r); notify(removedDupText(r)); } else notify("The duplicates are marked in pink. Press Check duplicates again to hide the marks.");
+}
+/** Before exporting or sending: false means go back. */
+async function duplicatesCleared(what: string): Promise<boolean> {
+  const r = findDuplicates(doc.state.objects);
+  if (!r.fixes.length) return true;
+  setDupMarks(r.marks);
+  const choice = await choiceDialog("Duplicate lines", [describeDuplicates(r)], [
+    { value: "back", label: "Go back" }, { value: "leave", label: `${what} anyway` }, { value: "remove", label: `Remove duplicates and ${what.toLowerCase()}` }],
+  { intro: `Before you ${what.toLowerCase()}: some lines are on top of each other, so the laser would cut them twice.` });
+  if (choice === "remove") { removeDuplicates(r); notify(removedDupText(r)); return true; }
+  if (choice === "leave") { setDupMarks([]); return true; }
+  return false;
+}
+
 function drawPatternPreview(): void {
   for (const p of patternPreview) {
     const g = toPaperPath(p);
@@ -616,6 +674,7 @@ function draw(): void {
   drawOffsetPreview();
   drawPatternPreview();
   drawOpenEnds();
+  drawDupMarks();
   if (showDims) for (const d of doc.state.dimensions) drawDimension(d, selectedDims.has(d.id), false);
   const ghost = dimGhost();
   if (ghost) drawDimension(ghost, false, true);
@@ -634,6 +693,8 @@ function fit(): void {
 }
 
 function edit(fn: () => void): void {
+  dupMarks = []; // marks belong to the drawing as it was
+  document.getElementById("act-dupes")?.classList.remove("on");
   doc.checkpoint();
   fn();
   draw();
@@ -788,11 +849,12 @@ on("ungroup", () => ungroupSelected());
   showGrid = (e.target as HTMLInputElement).checked;
   draw();
 });
-on("undo", () => { if (doc.undo()) { selected.clear(); draw(); } });
-on("redo", () => { if (doc.redo()) { selected.clear(); draw(); } });
+on("undo", () => { if (doc.undo()) { selected.clear(); dupMarks = []; draw(); } });
+on("redo", () => { if (doc.redo()) { selected.clear(); dupMarks = []; draw(); } });
+on("act-dupes", () => void checkDuplicates());
 on("act-openpaths", () => setOpenEnds(!showOpenEnds));
-on("exp-dxf", () => download("kerf-design.dxf", toDXF(doc.state.objects), "application/dxf"));
-on("exp-svg", () => download("kerf-design.svg", toSVG(doc.state.objects), "image/svg+xml"));
+on("exp-dxf", () => void (async () => { if (await duplicatesCleared("Export")) download("kerf-design.dxf", toDXF(doc.state.objects), "application/dxf"); })());
+on("exp-svg", () => void (async () => { if (await duplicatesCleared("Export")) download("kerf-design.svg", toSVG(doc.state.objects), "image/svg+xml"); })());
 
 const fileInput = document.getElementById("file") as HTMLInputElement;
 on("imp", () => fileInput.click());
@@ -1887,6 +1949,7 @@ function parkActive(): void {
 
 function showTab(t: FileTab): void {
   ws.activeId = t.id;
+  dupMarks = [];
   doc.restore(t.snap);
   server?.setFile(t.meta);
   selected = new Set(); selectedDims = new Set(); dimDraft = null; nodeSel = null; nodeDrag = null; measureLine = null;
@@ -2152,6 +2215,7 @@ server = initServerUi({
   materialId: () => doc.state.materialId,
   openCutPaths: () => openCutCount(doc.state.objects),
   showOpenPaths: () => setOpenEnds(true, false),
+  duplicatesCleared: () => duplicatesCleared("Send"),
   fileName: () => { const n = ws.active().name; return /^Untitled( \d+)?$/.test(n) ? null : n.slice(0, 60); },
   blocker: () =>
     !doc.state.objects.length ? "Draw or import something first."

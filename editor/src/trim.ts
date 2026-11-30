@@ -115,7 +115,7 @@ export function primOf(start: Point, s: Seg): Prim[] {
   return pts.slice(1).map((b, i) => ({ kind: "l", a: pts[i]!, b }));
 }
 
-function subSeg(start: Point, s: Seg, a: number, b: number): { from: Point; seg: Seg } {
+export function subSeg(start: Point, s: Seg, a: number, b: number): { from: Point; seg: Seg } {
   if (s.t === "l") return { from: a === 0 ? start : lerp(start, s.to, a), seg: { t: "l", to: b === 1 ? s.to : lerp(start, s.to, b) } };
   if (s.t === "a") {
     const prim = primOf(start, s)[0] as ArcPrim;

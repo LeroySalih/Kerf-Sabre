@@ -173,6 +173,9 @@ a.btnlink:hover { background: #eef0f3; }
 @media (max-width: 800px) { .st-main { grid-template-columns: 1fr; } }
 .st-card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; }
 .st-card h2 { margin: 0 0 10px; font-size: 20px; }
+/* Station page: staff checks on the selected file before cutting (duplicates, open paths, material) */
+.st-fix { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0; padding: 10px 12px; border: 1px dashed var(--line); border-radius: 8px; }
+.st-card .st-fix button { font-size: 15px; padding: 8px 14px; }
 .st-qlist { list-style: none; margin: 0; padding: 0; }
 .st-qlist li { padding: 8px 10px; border-radius: 6px; font-size: 15px; }
 .st-qlist li.next { background: #fff7ed; border: 1px solid #f97316; font-weight: 600; }

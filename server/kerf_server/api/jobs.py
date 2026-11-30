@@ -145,6 +145,14 @@ def change_preset(job_id: str, body: dict[str, Any] = Body(...), who: Principal 
     return _receipt(s, j)
 
 
+@router.put("/jobs/{job_id}/objects", dependencies=PAID)
+def change_design(job_id: str, body: dict[str, Any] = Body(...), who: Principal = Depends(require("teacher", "technician")), s: Session = Depends(get_session), cfg: Settings = Depends(get_settings)):
+    """Fix a waiting file's shapes (Station page: duplicate lines removed). It keeps its place in the queue."""
+    j = sj.change_design(s, cfg, who, sj.get_visible(s, job_id, who), body.get("objects"))
+    s.flush()
+    return _receipt(s, j)
+
+
 @router.post("/jobs/{job_id}/requeue", dependencies=PAID)
 def requeue_job(job_id: str, who: Principal = Depends(require("teacher")), s: Session = Depends(get_session)):
     """Put a processed file (cut, failed, cancelled or rejected) back at the end of the queue."""

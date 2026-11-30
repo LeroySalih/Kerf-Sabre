@@ -2,6 +2,11 @@
 
 Schemas and the API contract are versioned together. Breaking change = major bump + migration note.
 
+## 0.2.48 - staff fix a waiting file's shapes at the laser (additive)
+- `PUT /jobs/{jobId}/objects {objects}` (teacher, admin, technician; paid feature): replaces the shapes of a file that is waiting (`submitted` or `approved`), e.g. with duplicate lines taken out on the Station page. The file keeps its ticket and place; the whole job is validated against `job.schema.json` and checked for cutting again (open Cut paths stay a warning: the file was already accepted), the estimate and warnings are recomputed and any frame is cleared. Nothing changes on a `422`. `409` for a file that is not waiting. Event `design_changed` `{before, after}` (shape counts).
+- `PUT /jobs/{jobId}/preset` now also treats open Cut paths as a warning (they were accepted when the file was sent), so a file with open paths can be given another material.
+- `schemaVersion` constants, `info.version`, Editor documents moved to `0.2.48`.
+
 ## 0.2.47 - staff sign in with email and password; email checks the address (additive)
 - `POST /auth/staff/login {email, password, school?}`: staff sign in with their school email and a password. Wrong email or password is one `401 bad_login`; 5 wrong in a row lock the account for 15 minutes (`429 locked`); `429 too_many_attempts` per computer; `403 sign_in_off` when the school has its `email` method off (stored name unchanged; shown as "Email and password"); `409 choose_school` with `details: [{school, name}]` when the same email and password are good at several schools (send again with `school`). The session is a `Token.method` `password`, accepted alongside DINO like `email` and `group`.
 - `POST /auth/password/forgot {email, app?}`: emails a one-time link to set a new password (30 minutes), with the same answer and limits as sign-in links had. `POST /auth/email/start` is now the same request (deprecated); nobody signs in by link alone any more.

@@ -4,11 +4,13 @@
 import { createAlignView, type AlignView } from "./alignui";
 import { openCalibration } from "./calibrateui";
 import type { Calibration } from "./alignlogic";
-import { infoDialog, openDialog } from "./dialog";
+import { confirmDialog, infoDialog, openDialog } from "./dialog";
+import { describeDuplicates } from "./dedupe";
+import { dedupeJob, openPathsOf } from "./stationfix";
 import { fillWindow } from "./dom";
 import { findPreset, presetLabel, setPresets, type Preset } from "./presets";
 import {
-  STATUS_TEXT, ServerError, changeJobPreset, disconnectStation, listPresets, markTested, pupilLabel, takeJob, approveJob, assignJob, cameraUrl, cancelJob, controlStation, deferJob, describeDuration, frameJob, getCalibration, getJob, getMachine, placeJob,
+  STATUS_TEXT, ServerError, changeJobDesign, changeJobPreset, disconnectStation, listPresets, markTested, pupilLabel, takeJob, approveJob, assignJob, cameraUrl, cancelJob, controlStation, deferJob, describeDuration, frameJob, getCalibration, getJob, getMachine, placeJob,
   listJobsByStatus, listQueue, listStations, moveInQueue, rejectJob,
   type JobSummary, type QueueEntry, type Session, type StationInfo,
 } from "./server";
@@ -76,8 +78,8 @@ export function openStation(session: Session, onSignOut: () => void, opts: { sta
   const say = (t: string, kind: "info" | "error" = "info") => { notice = t; noticeKind = kind; render(); };
   const guard = async (fn: () => Promise<unknown>) => {
     if (busy) return;
-    busy = true; render();
-    try { await fn(); notice = ""; } catch (e) { notice = msg(e); noticeKind = "error"; if (e instanceof ServerError && e.status === 401) onSignOut(); }
+    busy = true; notice = ""; render(); // clear the old message first, so what `fn` says stays on screen
+    try { await fn(); } catch (e) { notice = msg(e); noticeKind = "error"; if (e instanceof ServerError && e.status === 401) onSignOut(); }
     busy = false;
     await refresh();
   };
@@ -232,6 +234,34 @@ export function openStation(session: Session, onSignOut: () => void, opts: { sta
     await guard(async () => { await rejectJob(session, e.jobId!, note); picked = null; confirmed = false; say(`Ticket ${e.ticket} was rejected and the pupil can see your note.`); });
   }
 
+  /** Staff fix a file at the laser before cutting it: duplicate lines, open paths, the material. Each change keeps the file's
+   *  place in the queue and means framing it again. */
+  function fixRow(next: QueueEntry, job: JobSummary, material: string): Node {
+    const id = next.jobId!;
+    const changed = (text: string) => { jobCache.delete(id); confirmed = false; say(`${text} It keeps its place in the queue. Frame it again before cutting.`); };
+    const dupes = async () => {
+      const { report, objects } = dedupeJob(job.objects);
+      const text = describeDuplicates(report).replace(" (marked in pink)", "");
+      if (!report.fixes.length) { say(`Ticket ${next.ticket}: ${text}`); return; }
+      if (!(await confirmDialog("Duplicate lines", [text], { intro: `Ticket ${next.ticket}: some lines are on top of each other, so the laser would cut them twice.`, ok: "Remove duplicates", cancel: "Leave them" }))) return;
+      await guard(async () => { await changeJobDesign(session, id, objects); changed(`Removed ${report.shapes + report.lines} duplicate${report.shapes + report.lines === 1 ? "" : "s"} from ticket ${next.ticket}.`); });
+    };
+    const open = async () => {
+      const o = openPathsOf(job.objects);
+      await infoDialog("Open paths", [o.text, ...(o.cut ? ["On the Cut layer they cut a line, not a part, so nothing drops out. They cannot be closed here: reject the file with a note so the pupil can close them in the Editor, or cut it as it is if a line is what they want."] : [])]);
+    };
+    const material2 = async () => {
+      const list = await listPresets(session);
+      const current = next.presetId ?? job.preset.id;
+      const v = await openDialog("Change the material", [{ key: "preset", label: "Material", type: "select", value: current, options: list.map((p) => ({ value: p.id, label: presetLabel(p) })) }],
+        { ok: "Change", intro: `Ticket ${next.ticket} is set to ${material}. Its estimate is worked out again.` });
+      if (!v || v.preset === current) return;
+      await guard(async () => { await changeJobPreset(session, id, String(v.preset)); setPresets(list); changed(`Ticket ${next.ticket} is now ${presetLabel(list.find((p) => p.id === v.preset)!)}.`); });
+    };
+    return h("div", { class: "st-fix" }, h("span", { class: "hint" }, "Check this file:"),
+      button("Check duplicates", () => void dupes()), button("Check open paths", () => void open()), button("Change material…", () => void material2()));
+  }
+
   function readyPanel(next: QueueEntry | undefined, st: StationInfo | undefined): Node[] {
     const out: Node[] = [];
     if (lastJob) out.push(h("p", { class: lastJob.ok ? "st-ok" : "st-error", role: "status" }, `${lastJob.id}: ${lastJob.text}`, button("OK", () => { lastJob = null; render(); })));
@@ -264,11 +294,12 @@ export function openStation(session: Session, onSignOut: () => void, opts: { sta
     info.append(facts);
     if (aligning?.jobId === next.jobId) { out.push(aligning.view.el); return out; }
     out.push(info);
+    const staff = ["technician", "teacher", "admin"].includes(session.role);
     if (st?.cameraAvailable && calib && bed && job) out.push(h("div", { class: "st-actions" }, button("Line up on the camera picture", () => void startAlign(next.jobId!), busy ? "disabled" : "on")));
     else if (st?.cameraAvailable && calib === null) out.push(h("p", { class: "hint" }, "Camera alignment is not set up for this laser yet. A teacher can do it on the Admin site (Lasers). Until then, move the laser head to your material and press Frame."));
+    if (staff && job && !busy) out.push(fixRow(next, job, material));
     out.push(h("p", { class: "st-say" }, step.say));
     // Material not test-gridded on this laser: only a note (cutting is never blocked). Staff can mark it tested after cutting a test grid.
-    const staff = ["technician", "teacher", "admin"].includes(session.role);
     const pr = findPreset(next.presetId ?? job?.preset.id);
     const isTestGrid = !!job?.objects.some((o) => (o as { settings?: unknown }).settings);
     if (staff && pr && !isTestGrid && !(pr.testedOn ?? []).includes(stationId)) {
@@ -281,10 +312,13 @@ export function openStation(session: Session, onSignOut: () => void, opts: { sta
     check.checked = confirmed;
     check.disabled = !step.framed || busy;
     check.addEventListener("change", () => { confirmed = check.checked; render(); });
+    // in the order they are done: Frame, tick that the material is loaded, Start cutting
+    out.push(h("div", { class: "st-actions" },
+      button(step.framed ? "Frame again" : "Frame", () => void guard(async () => { await frameJob(session, next.jobId!, stationId, skip(next)); say("The laser is tracing the outline (laser off). Check it sits on your material."); }), step.canFrame && !busy ? "" : "disabled")));
     out.push(h("label", { class: "st-confirm" }, check, ` I have loaded ${material}`));
     out.push(h("div", { class: "st-actions" },
-      button(step.framed ? "Frame again" : "Frame", () => void guard(async () => { await frameJob(session, next.jobId!, stationId, skip(next)); say("The laser is tracing the outline (laser off). Check it sits on your material."); }), step.canFrame && !busy ? "" : "disabled"),
-      button("Start cutting", () => void guard(async () => { await assignJob(session, next.jobId!, stationId, true, skip(next)); confirmed = false; lastJob = null; }), step.canStart && !busy ? "go" : "disabled"),
+      button("Start cutting", () => void guard(async () => { await assignJob(session, next.jobId!, stationId, true, skip(next)); confirmed = false; lastJob = null; }), step.canStart && !busy ? "go" : "disabled")));
+    out.push(h("div", { class: "st-actions" },
       button("Not ready: let the next person go", () => void guard(async () => { await deferJob(session, next.jobId!); picked = null; }), "link"),
       button("Reject with a note…", () => void rejectWithNote(next), "danger")));
     // buttons that look disabled must not act

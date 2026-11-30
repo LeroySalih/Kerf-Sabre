@@ -192,6 +192,8 @@ export const rejectJob = (s: Session, id: string, reason: string, f?: Fetch) => 
 export const moveInQueue = (s: Session, id: string, body: { to?: "front" | "back" | "up" | "down"; position?: number }, f?: Fetch) => request<QueueEntry[]>(s, "POST", `/queue/${encodeURIComponent(id)}/move`, body, f);
 export const listJobsByStatus = (s: Session, status: string, f?: Fetch, limit?: number) => request<JobSummary[]>(s, "GET", `/jobs?status=${encodeURIComponent(status)}${limit ? `&limit=${limit}` : ""}`, undefined, f);
 /** Staff: change a waiting file's material without the pupil sending it again (it keeps its place). */
+/** Staff: replace a waiting file's shapes (Station page: duplicates taken out). It keeps its place; the server checks it again (shared 0.2.48). */
+export const changeJobDesign = (s: Session, id: string, objects: JobObject[], f?: Fetch) => request<Receipt>(s, "PUT", `/jobs/${encodeURIComponent(id)}/objects`, { objects }, f);
 export const changeJobPreset = (s: Session, id: string, presetId: string, f?: Fetch) => request<Receipt>(s, "PUT", `/jobs/${encodeURIComponent(id)}/preset`, { presetId }, f);
 /** Staff: put a processed file (cut, failed, cancelled or rejected) back at the end of the queue. */
 export const requeueJob = (s: Session, id: string, f?: Fetch) => request<Receipt>(s, "POST", `/jobs/${encodeURIComponent(id)}/requeue`, undefined, f);

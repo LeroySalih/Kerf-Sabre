@@ -297,6 +297,37 @@ class TestMaterialsAndProcessedFiles:
         assert client.put(f"{API}/jobs/{a}/preset", json={"presetId": "nope"}, headers=t).status_code == 422
         assert client.put(f"{API}/jobs/{a}/preset", json={"presetId": "mdf-3mm"}, headers=auth(tokens["pupil"])).status_code == 403
 
+    def test_staff_fix_a_waiting_files_shapes_and_it_keeps_its_place(self, client, tokens):
+        a, b = approved_job(client, tokens), approved_job(client, tokens)
+        t = auth(tokens["teacher"])
+        job = client.get(f"{API}/jobs/{a}", headers=t).json()
+        doubled = job["objects"] + [dict(job["objects"][0], id="copy")]
+        # the pupil cannot, nor can a station token; a file that is not waiting cannot be changed
+        assert client.put(f"{API}/jobs/{a}/objects", json={"objects": doubled}, headers=auth(tokens["pupil"])).status_code == 403
+        assert client.put(f"{API}/jobs/{a}/objects", json={"objects": doubled}, headers=auth(tokens["station"])).status_code == 403
+        r = client.put(f"{API}/jobs/{a}/objects", json={"objects": doubled}, headers=t)
+        assert r.status_code == 200, r.text
+        assert len(client.get(f"{API}/jobs/{a}", headers=t).json()["objects"]) == len(doubled)
+        r = client.put(f"{API}/jobs/{a}/objects", json={"objects": job["objects"]}, headers=t)
+        assert r.status_code == 200
+        assert client.get(f"{API}/jobs/{a}", headers=t).json()["objects"] == job["objects"]
+        assert [e["jobId"] for e in queue(client, tokens["teacher"])] == [a, b]
+        kinds = [e["kind"] for e in client.get(f"{API}/jobs/{a}/events", headers=t).json()]
+        assert kinds.count("design_changed") == 2
+
+    def test_bad_shapes_are_refused_and_nothing_changes(self, client, tokens):
+        a = approved_job(client, tokens)
+        t = auth(tokens["teacher"])
+        before = client.get(f"{API}/jobs/{a}", headers=t).json()["objects"]
+        for bad in ([], None, [{"id": "x"}], "shapes"):
+            r = client.put(f"{API}/jobs/{a}/objects", json={"objects": bad}, headers=t)
+            assert r.status_code == 422, (bad, r.text)
+        off_bed = [dict(before[0], id="far", matrix=[1, 0, 0, 1, 5000, 5000])]
+        assert client.put(f"{API}/jobs/{a}/objects", json={"objects": off_bed}, headers=t).status_code == 422
+        assert client.get(f"{API}/jobs/{a}", headers=t).json()["objects"] == before
+        client.post(f"{API}/jobs/{a}/reject", json={"reason": "no"}, headers=t)
+        assert client.put(f"{API}/jobs/{a}/objects", json={"objects": before}, headers=t).status_code == 409
+
     def test_a_material_in_use_cannot_be_deleted_then_can_and_old_files_still_open(self, client, tokens):
         t = auth(tokens["teacher"])
         a = approved_job(client, tokens, preset={"id": "mdf-3mm", "version": 1})

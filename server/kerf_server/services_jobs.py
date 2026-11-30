@@ -16,8 +16,9 @@ from .db import iso, utcnow
 from .errors import ApiError
 from .gcode import GcodeError, Result, generate, probe_head
 from .models import ActivityWork, GcodeRow, Job, JobEvent
+from .schemas import validate
 
-SCHEMA_VERSION = "0.2.47"
+SCHEMA_VERSION = "0.2.48"
 OPEN_STATES = ("draft", "submitted", "approved", "queued")  # states a job can be cancelled from
 
 
@@ -287,12 +288,36 @@ def change_preset(s: Session, cfg: Settings, who, j: Job, preset_id: str) -> Job
     old = (j.preset_id, j.preset_version, j.estimate, j.warnings)
     j.preset_id, j.preset_version = p["id"], p["version"]
     try:
-        validate_for_cutting(s, j, cfg)
+        validate_for_cutting(s, j, cfg, accepted=True)  # it was accepted into the queue with any open Cut paths it has
     except ApiError:
         j.preset_id, j.preset_version, j.estimate, j.warnings = old
         raise
     j.framed_station = j.framed_at = j.framed_bounds = None
     event(s, j.id, who.id, "material_changed", {"from": old[0], "to": p["id"]})
+    return j
+
+
+def change_design(s: Session, cfg: Settings, who, j: Job, objects: Any) -> Job:
+    """Staff fix a waiting file's shapes at the laser (Station page: duplicate lines taken out) without the pupil sending it
+    again. The file keeps its place; it is checked as a whole job again, its estimate and warnings are worked out again, a
+    frame made before is forgotten, and the change is logged as an event (counts only). A file already in the queue was
+    accepted with any open Cut paths it has, so they stay a warning here."""
+    if j.status not in ("submitted", "approved"):
+        raise ApiError(409, "conflict", f"Only a waiting file's shapes can be changed; this one is {j.status}.")
+    if not isinstance(objects, list) or not objects:
+        raise ApiError(422, "invalid", "Send objects: the file's shapes (at least one).")
+    doc = to_doc(j)
+    doc["objects"] = objects
+    validate(cfg.shared_dir, "job", doc)
+    old = (j.objects, j.estimate, j.warnings)
+    j.objects = objects
+    try:
+        validate_for_cutting(s, j, cfg, accepted=True)
+    except ApiError:
+        j.objects, j.estimate, j.warnings = old
+        raise
+    j.framed_station = j.framed_at = j.framed_bounds = None
+    event(s, j.id, who.id, "design_changed", {"before": len(old[0] or []), "after": len(objects)})
     return j
 
 

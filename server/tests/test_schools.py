@@ -206,6 +206,8 @@ class TestFilesAndQueueAreSeparate:
             assert client.post(f"{API}/queue/{jb}/move", json={"to": "front"}, headers=who).status_code == 404
             assert client.get(f"{API}/jobs/{jb}/gcode", headers=who).status_code == 404
             assert client.put(f"{API}/jobs/{jb}/preset", json={"presetId": "mdf-3mm"}, headers=who).status_code == 404
+            objs = client.get(f"{API}/jobs/{jb}", headers=b["teacher"]).json()["objects"]
+            assert client.put(f"{API}/jobs/{jb}/objects", json={"objects": objs}, headers=who).status_code == 404
             assert client.post(f"{API}/jobs/{jb}/requeue", headers=who).status_code == 404
 
     def test_each_school_has_its_own_queue_and_tickets_are_only_that_schools(self, client, world):

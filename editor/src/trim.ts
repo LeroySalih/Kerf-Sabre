@@ -178,6 +178,33 @@ function isCorner(prevStart: Point, prev: Seg, nextStart: Point, next: Seg): boo
   return !a || !b || a.x * b.x + a.y * b.y < COS_CORNER;
 }
 
+// ---- the clicked path, piece by piece ----
+
+/** A part of one segment as a primitive, with the fractions of that segment it covers. Lines and arcs are one piece; a
+ *  curve (an oval, a stretched circle, a spline) is many short lines, each knowing which stretch of the curve it is, so a
+ *  hit on a piece can be turned back into a place on the curve and the curve can be cut there exactly. */
+interface Piece { prim: Prim; t0: number; t1: number }
+const cubicAt = (p0: Point, s: Extract<Seg, { t: "c" }>, t: number): Point => {
+  const u = 1 - t;
+  return {
+    x: u * u * u * p0.x + 3 * u * u * t * s.c1.x + 3 * u * t * t * s.c2.x + t * t * t * s.to.x,
+    y: u * u * u * p0.y + 3 * u * u * t * s.c1.y + 3 * u * t * t * s.c2.y + t * t * t * s.to.y,
+  };
+};
+export function piecesOf(start: Point, s: Seg): Piece[] {
+  if (s.t !== "c") return primOf(start, s).map((prim) => ({ prim, t0: 0, t1: 1 }));
+  const hull = dist(start, s.c1) + dist(s.c1, s.c2) + dist(s.c2, s.to); // never shorter than the curve
+  const n = Math.min(400, Math.max(24, Math.ceil(hull / 0.25)));
+  const out: Piece[] = [];
+  let a = start;
+  for (let k = 1; k <= n; k++) {
+    const b = k === n ? s.to : cubicAt(start, s, k / n);
+    out.push({ prim: { kind: "l", a, b }, t0: (k - 1) / n, t1: k / n });
+    a = b;
+  }
+  return out;
+}
+
 // ---- planning ----
 
 export interface TrimPlan {
@@ -202,40 +229,71 @@ export function distToPrim(pt: Point, prim: Prim): { d: number; t: number } {
   return dist(pt, e0) <= dist(pt, e1) ? { d: dist(pt, e0), t: 0 } : { d: dist(pt, e1), t: 1 };
 }
 
+type Box = { minX: number; minY: number; maxX: number; maxY: number };
+function boxOfPieces(pieces: Piece[]): Box {
+  const b: Box = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
+  const add = (p: Point) => { b.minX = Math.min(b.minX, p.x); b.minY = Math.min(b.minY, p.y); b.maxX = Math.max(b.maxX, p.x); b.maxY = Math.max(b.maxY, p.y); };
+  for (const { prim } of pieces) {
+    if (prim.kind === "l") { add(prim.a); add(prim.b); } else { add({ x: prim.c.x - prim.r, y: prim.c.y - prim.r }); add({ x: prim.c.x + prim.r, y: prim.c.y + prim.r }); }
+  }
+  return b;
+}
+/** A box that holds the whole segment (a curve stays inside its control points). */
+function segBox(start: Point, s: Seg): Box {
+  const pts = s.t === "l" ? [start, s.to] : s.t === "c" ? [start, s.c1, s.c2, s.to] : [];
+  if (s.t === "a") { const r = dist(start, s.c); return { minX: s.c.x - r, minY: s.c.y - r, maxX: s.c.x + r, maxY: s.c.y + r }; }
+  return { minX: Math.min(...pts.map((p) => p.x)), minY: Math.min(...pts.map((p) => p.y)), maxX: Math.max(...pts.map((p) => p.x)), maxY: Math.max(...pts.map((p) => p.y)) };
+}
+const union = (a: Box, b: Box): Box => ({ minX: Math.min(a.minX, b.minX), minY: Math.min(a.minY, b.minY), maxX: Math.max(a.maxX, b.maxX), maxY: Math.max(a.maxY, b.maxY) });
+const boxesMeet = (a: Box, b: Box, e = 1e-6) => a.minX <= b.maxX + e && b.minX <= a.maxX + e && a.minY <= b.maxY + e && b.minY <= a.maxY + e;
+
+/** Could this cutter touch that box? (A quick test so a curve's many pieces are only tried against cutters near it.) */
+function primNear(q: Prim, b: Box, e = 1e-6): boolean {
+  const qb = q.kind === "l"
+    ? { minX: Math.min(q.a.x, q.b.x), minY: Math.min(q.a.y, q.b.y), maxX: Math.max(q.a.x, q.b.x), maxY: Math.max(q.a.y, q.b.y) }
+    : { minX: q.c.x - q.r, minY: q.c.y - q.r, maxX: q.c.x + q.r, maxY: q.c.y + q.r };
+  return qb.minX <= b.maxX + e && b.minX <= qb.maxX + e && qb.minY <= b.maxY + e && b.minY <= qb.maxY + e;
+}
+
 /** Work out what clicking at `click` (bed mm) would trim. Null when there is nothing to trim there. */
 export function planTrim(objects: DocObject[], click: Point, tolMm: number): TrimPlan | null {
   const placed: Placed[] = objects.map((o) => ({ id: o.id, path: explicit(transformPath(o.path, o.matrix)) }));
+  // boxes of every segment, so only shapes near the click (and near the clicked shape) are looked at closely: this runs on every mouse move
+  const segBoxes = placed.map((pl) => { const st = startsOf(pl.path); return pl.path.segs.map((s, i) => segBox(st[i]!, s)); });
+  const objBoxes = segBoxes.map((bs) => (bs.length ? bs.reduce(union) : null));
+  const clickBox: Box = { minX: click.x - tolMm, minY: click.y - tolMm, maxX: click.x + tolMm, maxY: click.y + tolMm };
 
-  // 1. nearest segment to the click
+  // 1. nearest segment to the click, and where along it (curves included)
   let best: { pi: number; si: number; d: number; t: number } | null = null;
   placed.forEach((pl, pi) => {
+    if (!objBoxes[pi] || !boxesMeet(objBoxes[pi]!, clickBox)) return;
     const starts = startsOf(pl.path);
     pl.path.segs.forEach((s, si) => {
-      for (const prim of primOf(starts[si]!, s)) {
-        const r = distToPrim(click, prim);
-        if (r.d <= tolMm && (!best || r.d < best.d)) best = { pi, si, d: r.d, t: r.t };
+      if (!boxesMeet(segBoxes[pi]![si]!, clickBox)) return;
+      for (const pc of piecesOf(starts[si]!, s)) {
+        const r = distToPrim(click, pc.prim);
+        if (r.d <= tolMm && (!best || r.d < best.d)) best = { pi, si, d: r.d, t: pc.t0 + (pc.t1 - pc.t0) * r.t };
       }
     });
   });
   if (!best) return null;
-  const { pi, si } = best as { pi: number; si: number };
+  const { pi, si, t: clickT } = best as { pi: number; si: number; t: number };
   const subject = placed[pi]!;
   const path = subject.path;
-  if (path.segs[si]!.t === "c") return null; // trimming curves is not supported yet
   const n = path.segs.length;
   const starts = startsOf(path);
 
-  // exact click position along the chosen segment (cubic-free: single prim)
-  const clickT = distToPrim(click, primOf(starts[si]!, path.segs[si]!)[0]!).t;
   // Pointing at (or past) the very end of a path gives u = n; keep the click just inside so a boundary always lies after it.
   // (Without this an open path's far end became Infinity and extract() never finished: the page froze, even on hover.)
   const uc = Math.min(n - 1e-6, Math.max(1e-6, si + clickT));
 
-  // 2. cutters: every segment of every object, tagged with owner
+  // 2. cutters: every segment of every object that comes near the clicked shape, tagged with owner
+  const subjectBox = objBoxes[pi]!;
   const cutters: { pi: number; si: number; prim: Prim }[] = [];
   placed.forEach((pl, qi) => {
+    if (!objBoxes[qi] || !boxesMeet(objBoxes[qi]!, subjectBox)) return;
     const st = startsOf(pl.path);
-    pl.path.segs.forEach((s, qs) => primOf(st[qs]!, s).forEach((prim) => cutters.push({ pi: qi, si: qs, prim })));
+    pl.path.segs.forEach((s, qs) => { if (boxesMeet(segBoxes[qi]![qs]!, subjectBox)) primOf(st[qs]!, s).forEach((prim) => cutters.push({ pi: qi, si: qs, prim })); });
   });
 
   // 3. breakpoints along the subject path
@@ -247,14 +305,17 @@ export function planTrim(objects: DocObject[], click: Point, tolMm: number): Tri
     return shared;
   };
   path.segs.forEach((s, i) => {
-    if (s.t === "c") return;
-    const subj = primOf(starts[i]!, s)[0]!;
+    const pieces = piecesOf(starts[i]!, s);
+    const box = boxOfPieces(pieces);
     for (const c of cutters) {
       if (c.pi === pi && c.si === i) continue;
+      if (!primNear(c.prim, box)) continue;
       const skip = c.pi === pi ? adjacentShared(i, c.si) : [];
-      for (const h of intersect(subj, c.prim)) {
-        if (skip.some((v) => dist(v, h.pt) < 1e-6)) continue;
-        bps.push(i + h.tp);
+      for (const pc of pieces) {
+        for (const h of intersect(pc.prim, c.prim)) {
+          if (skip.some((v) => dist(v, h.pt) < 1e-6)) continue;
+          bps.push(i + pc.t0 + (pc.t1 - pc.t0) * h.tp);
+        }
       }
     }
   });

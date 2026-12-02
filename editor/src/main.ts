@@ -21,7 +21,7 @@ import { kerfTest, testGrid, validateKerfTest, validateTestGrid, type TestGridPa
 import { canSubmit, outOfBounds } from "./bounds";
 import { snapTo, type SnapKind } from "./snap";
 import { DEFAULT_FONT, getFont, listFonts, loadBundledFonts, registerOutlineFont, textToPaths, type TextSpec } from "./text";
-import { PLACEHOLDER_PRESETS, presetStore, findPreset, formatOperation, presetLabel, resolvePreset, type Operation } from "./presets";
+import { PLACEHOLDER_PRESETS, presetStore, findPreset, formatOperation, laserSettingsText, lasersWithOwnSettings, presetLabel, resolvePreset, type Operation } from "./presets";
 import { selectionSummary } from "./status";
 import { formatMeasurement, measure, rulerTicks } from "./ruler";
 import { boxMode, boxSelect, rectOf } from "./select";
@@ -807,7 +807,12 @@ function refreshLayerUI(): void {
   document.getElementById("mat-kerf")!.textContent = `Kerf ${r.kerfMm} mm`;
   document.getElementById("mat-cut")!.innerHTML = `<i class="sw cut"></i>Cut ${op(r.cut)}`;
   document.getElementById("mat-score")!.innerHTML = `<i class="sw score"></i>Score ${op(r.score)}`;
-  document.getElementById("mat-flag")!.textContent = "";
+  // The chips show the material's usual settings; a laser with its own settings cuts with those instead. Say so, or a pupil (or a
+  // teacher who has just changed the usual speed) reads one speed here and the laser uses another.
+  const own = lasersWithOwnSettings(preset);
+  const flag = document.getElementById("mat-flag")!;
+  flag.textContent = own.length ? `${own.join(", ")} ${own.length === 1 ? "uses its" : "use their"} own settings` : "";
+  flag.title = own.length ? own.map((id) => `${id}: ${laserSettingsText(preset, id)}`).join("\n") : "";
   (document.getElementById("material") as HTMLSelectElement).value = preset.id;
 
   const count = (l: LayerType) => doc.state.objects.filter((o) => o.layer === l).length;
@@ -1592,6 +1597,7 @@ async function materialTestGridDialog(): Promise<void> {
     { key: "speedMin", label: "Speed min (mm/s)", type: "number", value: Math.round(r.cut.speedMmPerS * 50) / 100, min: 0.1 },
     { key: "speedMax", label: "Speed max (mm/s)", type: "number", value: Math.round(r.cut.speedMmPerS * 200) / 100, min: 0.1 },
     { key: "speedSteps", label: "Speed steps", type: "number", value: 5, min: 1, max: 12, integer: true },
+    { key: "passes", label: "Passes per cell", type: "number", value: 1, min: 1, max: 10, integer: true, hint: "Every cell is cut this many times, whatever the material says. Put the same number in the material." },
     { key: "gapMm", label: "Gap (mm)", type: "number", value: 4, min: 0 },
     { key: "labelMm", label: "Label size (mm)", type: "number", value: 3, min: 1.5 },
   ], { intro: "Cuts a grid of squares, power left to right and speed bottom to top, each with a scored label. The best cell shows the setting to use.", ok: "Add grid" });

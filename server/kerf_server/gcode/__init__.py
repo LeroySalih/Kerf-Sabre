@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ..presetlogic import resolve
-from .emit import Emitter
+from .emit import Emitter, op_text
 from .estimate import duration
 from .kerf import assign_depths, compensate, path_points
 from .model import BedPath, Point, Seg
@@ -157,7 +157,8 @@ def generate(job: dict[str, Any], preset: dict[str, Any], machine: dict[str, Any
     s30 = float(machine["grbl"]["s30Max"])
 
     em = Emitter(s30, air_cmd, rp)
-    em.header([f"Kerf Sabre job {job['id']} pupil {job['pupilId']}", f"preset {rp.preset_id} v{rp.version}", f"machine {machine['id']}"])
+    em.header([f"Kerf Sabre job {job['id']} pupil {job['pupilId']}", f"preset {rp.preset_id} v{rp.version}", f"machine {machine['id']}",
+               f"cut {op_text(rp.cut)}", f"score {op_text(rp.score)}"])
     for p in order(paths):
         em.path(p, rp.op(p.layer))
     em.footer()

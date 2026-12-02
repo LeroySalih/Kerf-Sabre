@@ -66,7 +66,7 @@ describe("opening a stored job again", () => {
     const a = d.add(rectangle(40, 20), [2, 0, 0, 2, 5, 5], "cut");
     a.tabs = { widthMm: 3, at: [0.25, 0.75] };
     const c = d.add(circle(5), translation(30, 30), "score");
-    c.settings = { powerPct: 20, speedMmPerS: 9 };
+    c.settings = { powerPct: 20, speedMmPerS: 9, passes: 1 };
     const back = fromJobObjects(d.state.objects.map((o) => toJobObject(o)!));
     expect(back).toHaveLength(2);
     expect(back[0]!.path).toEqual(a.path);
@@ -76,7 +76,7 @@ describe("opening a stored job again", () => {
     expect(back[0]!.tabs!.at[1]).toBeCloseTo(0.75);
     expect(back[1]!.path).toEqual(c.path);
     expect(back[1]!.layer).toBe("score");
-    expect(back[1]!.settings).toEqual({ powerPct: 20, speedMmPerS: 9 });
+    expect(back[1]!.settings).toEqual({ powerPct: 20, speedMmPerS: 9, passes: 1 });
   });
 });
 

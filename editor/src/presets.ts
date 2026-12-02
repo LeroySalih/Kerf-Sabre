@@ -74,3 +74,18 @@ export function resolvePreset(preset: Preset, machineId: string | null): Resolve
 export function formatOperation(o: Operation): string {
   return `${o.powerPct}% power, ${o.speedMmPerS} mm/s, ${o.passes} ${o.passes === 1 ? "pass" : "passes"}, air ${o.airAssist ? "on" : "off"}`;
 }
+
+/** The lasers that cut this material with settings of their own (power, speed, passes, air or kerf), not the usual ones. */
+export function lasersWithOwnSettings(preset: Preset): string[] {
+  const changed = (o: Partial<Operation> | undefined, base: Operation) => !!o && (Object.keys(o) as (keyof Operation)[]).some((k) => o[k] !== undefined && o[k] !== base[k]);
+  return Object.entries(preset.laserOverrides ?? {})
+    .filter(([, o]) => changed(o.cut, preset.cut) || changed(o.score, preset.score) || (o.kerfMm !== undefined && o.kerfMm !== preset.kerfMm))
+    .map(([id]) => id)
+    .sort();
+}
+
+/** "Cut 100% power, 25 mm/s, 1 pass, air on; Score ..." for one laser, with its own settings applied. */
+export function laserSettingsText(preset: Preset, machineId: string): string {
+  const r = resolvePreset(preset, machineId);
+  return `Cut ${formatOperation(r.cut)}; Score ${formatOperation(r.score)}; kerf ${r.kerfMm} mm`;
+}

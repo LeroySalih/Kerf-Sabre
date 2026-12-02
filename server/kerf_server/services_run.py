@@ -48,7 +48,18 @@ def prepare(s: Session, hub: Hub, cfg: Settings, j: Job, station_id: str, skip_q
         raise ApiError(409, "laser_mode_off", f"{station_id} reports GRBL laser mode ($32) is off. A teacher must fix it before cutting.")
     if live.s30 is not None and abs(live.s30 - float(machine["grbl"]["s30Max"])) > 0.5:
         raise ApiError(409, "s30_mismatch", f"{station_id} reports $30={live.s30:g} but its machine profile says {machine['grbl']['s30Max']}. A teacher must correct one of them.")
+    use_latest_preset(s, j)
     return live, machine
+
+
+def use_latest_preset(s: Session, j: Job) -> None:
+    """A file waiting in the queue is cut with its material as it is now, not as it was when it was sent: a teacher who changes the
+    material's speed after a test grid expects the next cut to use it. The version that is cut is the one recorded (brief: every job
+    records its preset version). A material deleted since the file was sent keeps the version it was sent with."""
+    latest = sp.latest_preset(s, j.school_id, j.preset_id)
+    if latest is not None and int(latest["version"]) != j.preset_version:
+        sj.event(s, j.id, "server", "preset_updated", {"from": j.preset_version, "to": int(latest["version"])})
+        j.preset_version = int(latest["version"])
 
 
 def head_of(live: Live):

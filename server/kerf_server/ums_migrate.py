@@ -159,18 +159,42 @@ def link_school(s: Session, school_id: str, group_id: str) -> str:
     if row is None:
         raise SystemExit(f"There is no school '{school_id}'.")
     other = s.scalar(select(School).where(School.ums_group_id == group_id, School.id != school_id))
+    note = ""
     if other is not None:
-        raise SystemExit(f"UMS group {group_id} is already linked to school '{other.id}'.")
+        # A UMS sign-in before the link was made gave the group a new, empty school of its own: remove it and take the group over.
+        if not _empty(s, other.id):
+            raise SystemExit(f"UMS group {group_id} is already linked to school '{other.id}', which has data. Not changed.")
+        _remove_empty_school(s, other.id)
+        note = f" (removed the empty school '{other.id}' a sign-in had made for it; its people sign in again)"
     if row.ums_group_id == group_id:
         return f"school {school_id}: already linked to UMS group {group_id}"
     row.ums_group_id = group_id
-    return f"school {school_id}: linked to UMS group {group_id}"
+    return f"school {school_id}: linked to UMS group {group_id}{note}"
+
+
+#: A school's own work: if any of these has a row for it, the school is not empty.
+WORK_TABLES = ("jobs", "classes", "machines", "staff_accounts", "join_requests")
+
+
+def _empty(s: Session, school_id: str) -> bool:
+    return all(s.execute(text(f'SELECT COUNT(*) FROM "{t}" WHERE school_id = :s'), {"s": school_id}).scalar_one() == 0 for t in WORK_TABLES)
+
+
+def _remove_empty_school(s: Session, school_id: str) -> None:
+    """Delete an empty school and what hangs off it (seeded materials, sessions, open tabs). Audit events are kept."""
+    from .db import Base
+
+    for table in Base.metadata.sorted_tables:
+        if "school_id" in table.columns and table.name not in ("audit_events",):
+            s.execute(text(f'DELETE FROM "{table.name}" WHERE school_id = :s'), {"s": school_id})
+    s.execute(text('DELETE FROM "schools" WHERE id = :s'), {"s": school_id})
 
 
 def run(db: Database, m: UmsMap, links: Iterable[tuple[str, str]] = (), apply: bool = False, out=print) -> Plan:
     with db.session() as s:
         for school_id, group_id in links:
             out(("" if apply else "[dry run] ") + link_school(s, school_id, group_id))
+            s.flush()
         p = plan(s, m)
         out(f"{'Applying' if apply else 'Dry run (nothing is changed; add --apply)'}: {len(p.already)} already UMS person_ids, "
             f"{len(p.moves)} to re-key, {len(p.unmatched)} not found in UMS, {len(p.ambiguous)} ambiguous, {len(p.conflicts)} conflicts"

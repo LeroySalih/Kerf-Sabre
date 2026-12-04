@@ -95,3 +95,39 @@ def test_one_email_for_two_ums_people_is_ambiguous(tmp_path):
 def test_group_filter_ignores_other_groups(tmp_path):
     m = read_map(ums_map(), group="99999999-9999-9999-9999-999999999999")
     assert not m.persons
+
+
+def test_linking_takes_the_group_back_from_an_empty_school_a_sign_in_made(tmp_path):
+    db = world(tmp_path)
+    from kerf_server.models import PresetRow, Token, UmsSession
+    from kerf_server.services_schools import create_school
+    from kerf_server.ums import deadline
+
+    with db.session() as s:
+        made = create_school(s, "bisak-senior", "BISAK (Senior)", plan="paid")
+        made.ums_group_id = GROUP
+        s.add(Token(token_hash="h", role="admin", subject_id=DINO_ID, school_id="bisak-senior", method="ums"))
+        s.add(UmsSession(id="x", stage="active", school_id="bisak-senior", person_id=DINO_ID, expires_at=deadline(minutes=5)))
+    lines: list[str] = []
+    run(db, read_map(ums_map()), [("main", GROUP)], apply=False, out=lines.append)
+    with db.session() as s:
+        assert s.get(School, "bisak-senior") is not None  # dry run: nothing changed
+    run(db, read_map(ums_map()), [("main", GROUP)], apply=True, out=lines.append)
+    assert "removed the empty school 'bisak-senior'" in "\n".join(lines)
+    with db.session() as s:
+        assert s.get(School, "bisak-senior") is None and s.get(School, "main").ums_group_id == GROUP
+        assert not s.scalars(select(PresetRow).where(PresetRow.school_id == "bisak-senior")).all()
+        assert not s.scalars(select(Token).where(Token.school_id == "bisak-senior")).all()
+
+
+def test_a_school_with_work_is_never_removed(tmp_path):
+    import pytest
+
+    db = world(tmp_path)
+    with db.session() as s:
+        s.get(School, "main").ums_group_id = GROUP
+        from kerf_server.services_schools import create_school
+
+        create_school(s, "other", "Other")
+    with pytest.raises(SystemExit):
+        run(db, read_map(ums_map()), [("other", GROUP)], apply=True, out=lambda _: None)

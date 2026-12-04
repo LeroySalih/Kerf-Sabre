@@ -76,6 +76,10 @@ conflict and is left alone, as is one email hash with several UMS people.
 
 3. Read the output, then run the same with `--apply`. Delete `ums-map.csv` afterwards.
 
+If someone signed in with UMS before the school was linked, Kerf made a new, empty school for the group. `--link` removes that
+empty school and takes the group over (it refuses if that school has any classes, files, lasers or staff). People signed in to it
+are signed out and land in the right school when they sign in again.
+
 ## Removing DINO sign-in (after UMS is tested)
 
 Set `KERF_DINO_SIGNIN=false`, check, then delete `sso.py`'s DINO parts, the `dino` sign-in method and its Editor code (`sso.ts`) in a

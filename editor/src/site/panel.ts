@@ -5,7 +5,6 @@
 import { askForReset, cardSignIn, cleanLinkFromAddress, fetchUmsStart, finishEmailSignIn, finishRegistration, passwordSignIn, umsSignIn } from "../emailsignin";
 import { ServerError } from "../server";
 import { takeProblem } from "../signinpage";
-import { beginSignIn, fetchAuthConfig } from "../sso";
 import { RULES, checkForgot, checkNewPassword, checkSignIn, schoolChoices } from "../staffpassword";
 import { destinationFor, dinoAppFor, emailAppFor, planSignIn, umsStartFor, viewAfterLinkError, type Role, type View } from "./signinlogic";
 
@@ -52,25 +51,16 @@ export function mountPanel(root: HTMLElement): void {
 
   for (const b of all<HTMLButtonElement>("[data-role]")) b.addEventListener("click", () => { choose(b.dataset.role as Role); alert(""); });
 
+  // "Sign in with DINO": DINO accounts live in the school identity service (UMS) now, so the button starts the server's UMS sign-in
+  // (the server does the whole Keycloak + UMS exchange and comes back to /sign-in?ums=<ticket>).
   const dino = one<HTMLButtonElement>("[data-dino]");
   dino.addEventListener("click", () => void (async () => {
     alert("");
     dino.setAttribute("aria-busy", "true");
-    try {
-      const cfg = await fetchAuthConfig(base());
-      if (!cfg.sso) throw new Error("Can't reach the server's DINO sign-in settings. Check your network and try again.");
-      await beginSignIn(dinoAppFor(role, hint), base(), cfg.sso, location, (url) => location.assign(url));
-    } catch (e) { alert(text(e)); dino.removeAttribute("aria-busy"); }
+    const cfg = await fetchUmsStart(base());
+    if (!cfg) { alert("Can't reach the DINO sign-in right now. Check your network and try again."); dino.removeAttribute("aria-busy"); return; }
+    location.assign(umsStartFor(cfg.startUrl, dinoAppFor(role, hint)));
   })());
-
-  // the school identity service (UMS): shown when the server offers it; the DINO button goes once the server has DINO switched off
-  const umsBtn = one<HTMLButtonElement>("[data-ums]");
-  void fetchUmsStart(base()).then((cfg) => {
-    if (!cfg) return;
-    umsBtn.hidden = false;
-    if (!cfg.dino) dino.hidden = true;
-    umsBtn.addEventListener("click", () => { umsBtn.setAttribute("aria-busy", "true"); location.assign(umsStartFor(cfg.startUrl, dinoAppFor(role, hint))); });
-  });
   if (plan.ums) {
     const umsApp = plan.app ?? "editor";
     cleanLinkFromAddress(); // the ticket works once: never leave it in the address bar or history

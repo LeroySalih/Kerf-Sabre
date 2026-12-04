@@ -122,16 +122,36 @@ export async function fetchUmsStart(baseUrl: string, f: Fetch = fetch): Promise<
   } catch { return null; }
 }
 
-/** After a reload: the tab's email session, if it is still good. */
+const other = (app: App): App => (app === "admin" ? "editor" : "admin");
+const STAFF = new Set(["teacher", "admin", "technician"]);
+
+function savedFor(app: App, st: Storage): Saved | null {
+  try { const v = JSON.parse(st.getItem(key(app)) ?? "null") as Saved | null; return v?.token ? v : null; } catch { return null; }
+}
+
+/** After a reload: the tab's email session, if it is still good. Staff who signed in to the other app in this tab (the Admin site's
+ * "Editor" link, or the Editor's "Admin site") carry that session over instead of signing in again; a pupil's never moves to Admin. */
 export async function restoreEmailSignIn(app: App, f: Fetch = fetch, st: Storage = sessionStorage): Promise<Session | null> {
-  let saved: Saved | null = null;
-  try { saved = JSON.parse(st.getItem(key(app)) ?? "null") as Saved | null; } catch { saved = null; }
-  if (!saved?.token) return null;
-  try { return await sessionFrom(saved.baseUrl ?? "", saved.token, f); } catch { try { st.removeItem(key(app)); } catch { /* fine */ } return null; }
+  const own = savedFor(app, st);
+  if (own) {
+    try { return await sessionFrom(own.baseUrl ?? "", own.token, f); } catch { try { st.removeItem(key(app)); } catch { /* fine */ } }
+  }
+  const theirs = savedFor(other(app), st);
+  if (!theirs || theirs.token === own?.token) return null;
+  try {
+    const s = await sessionFrom(theirs.baseUrl ?? "", theirs.token, f);
+    if (!STAFF.has(s.role)) return null;
+    keep(app, theirs.token, theirs.baseUrl ?? "", st);
+    return s;
+  } catch { try { st.removeItem(key(other(app))); } catch { /* fine */ } return null; }
 }
 
 /** Sign out: end the session on the server (best effort) and forget it in this tab. */
 export async function endEmailSignIn(app: App, s: Session | null, f: Fetch = fetch, st: Storage = sessionStorage): Promise<void> {
-  try { st.removeItem(key(app)); } catch { /* fine */ }
+  try {
+    st.removeItem(key(app));
+    // the same session carried over to the other app ends with it on the server, so forget it there too
+    if (s && savedFor(other(app), st)?.token === s.token) st.removeItem(key(other(app)));
+  } catch { /* fine */ }
   if (s) { try { await f(`${s.baseUrl}/api/v1/auth/logout`, { method: "POST", headers: { Authorization: `Bearer ${s.token}` } }); } catch { /* it expires anyway */ } }
 }

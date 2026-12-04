@@ -47,6 +47,29 @@ describe("email sign-in", () => {
     expect(st.getItem("kerf.email.admin")).toBeNull();
   });
 
+  it("carries a staff session from the Admin site to the Editor in the same tab, never a pupil's to Admin", async () => {
+    let role = "admin", alive = true;
+    const f = (async (url: string) => {
+      if (url.endsWith("/auth/me")) return alive ? json({ role, id: "u-1", school: "westfield-high", method: "ums" }) : json({ code: "unauthorized", message: "no" }, 401);
+      if (url.endsWith("/auth/logout")) { alive = false; return json({}); }
+      return json({}, 404);
+    }) as typeof fetch;
+    const st = new Mem();
+    st.setItem("kerf.email.admin", JSON.stringify({ token: "ku_staff", baseUrl: "" }));
+    const s = await restoreEmailSignIn("editor", f, st);
+    expect(s).toMatchObject({ token: "ku_staff", role: "admin" });
+    expect(JSON.parse(st.getItem("kerf.email.editor")!).token).toBe("ku_staff");
+    await endEmailSignIn("editor", s, f, st); // signing out ends it in both
+    expect(st.getItem("kerf.email.editor")).toBeNull();
+    expect(st.getItem("kerf.email.admin")).toBeNull();
+
+    alive = true; role = "pupil";
+    const pupil = new Mem();
+    pupil.setItem("kerf.email.editor", JSON.stringify({ token: "ku_pupil", baseUrl: "" }));
+    expect(await restoreEmailSignIn("admin", f, pupil)).toBeNull();
+    expect(pupil.getItem("kerf.email.admin")).toBeNull();
+  });
+
   it("asks for a reset link and passes on the server's answer", async () => {
     let sent: unknown = null, where = "";
     const f = (async (u: string, init?: RequestInit) => { where = u; sent = JSON.parse(String(init?.body)); return json({ message: "If that address has a Kerf account, a link to set a new password is on its way." }); }) as typeof fetch;

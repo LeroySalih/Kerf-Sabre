@@ -61,11 +61,14 @@ conflict and is left alone, as is one email hash with several UMS people.
 1. On the UMS server (Saudi Arabia), export the map. It has ids and email **hashes** only, never an email:
 
    ```sh
-   docker compose exec -T postgres psql -U postgres -d ums -At -F, -c "
-     select 'person_id','dino_user_id','email_sha256','group_id'
-     union all
-     select p.id::text, p.id::text, coalesce(encode(sha256(lower(a.email::text)::bytea), 'hex'), ''), p.group_id::text
-       from person p join account a on a.id = p.account_id where p.status = 'active'" > ums-map.csv
+   cd /opt/dino-ums/deploy
+   docker compose exec -T postgres psql -U postgres -d ums -v ON_ERROR_STOP=1 > ~/ums-map.csv <<'SQL'
+   copy (select p.id::text as person_id, p.id::text as dino_user_id,
+                coalesce(encode(sha256(convert_to(lower(a.email::text), 'UTF8')), 'hex'), '') as email_sha256, p.group_id::text as group_id
+           from person p join account a on a.id = p.account_id
+          where p.status = 'active' and p.group_id = '<group id>') to stdout with csv header;
+   SQL
+   chmod 600 ~/ums-map.csv
    ```
 
 2. Copy `ums-map.csv` to the Kerf server and dry-run, linking the school to its UMS group:

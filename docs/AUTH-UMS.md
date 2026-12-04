@@ -62,7 +62,7 @@ conflict and is left alone, as is one email hash with several UMS people.
 
    ```sh
    cd /opt/dino-ums/deploy
-   docker compose exec -T postgres psql -U postgres -d ums -v ON_ERROR_STOP=1 > ~/ums-map.csv <<'SQL'
+   docker compose exec -T postgres psql -q -U postgres -d ums -v ON_ERROR_STOP=1 > ~/ums-map.csv <<'SQL'
    copy (select p.id::text as person_id, p.id::text as dino_user_id,
                 coalesce(encode(sha256(convert_to(lower(a.email::text), 'UTF8')), 'hex'), '') as email_sha256, p.group_id::text as group_id
            from person p join account a on a.id = p.account_id

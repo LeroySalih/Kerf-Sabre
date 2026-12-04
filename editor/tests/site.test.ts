@@ -200,3 +200,14 @@ describe("registering a school (shared 0.2.40)", () => {
     expect(destinationFor("admin")).toBe("/admin/");
   });
 });
+
+describe("school identity service (UMS) sign-in", () => {
+  const T = "a".repeat(43);
+  it("a ticket in the address means: trade it, then open the app it was for", async () => {
+    const { planSignIn: plan, umsStartFor } = await import("../src/site/signinlogic");
+    expect(plan(`?ums=${T}&app=admin`)).toEqual({ view: "busy", role: "staff", app: "admin", token: null, register: false, ums: T });
+    expect(plan(`?ums=${T}`)).toMatchObject({ view: "busy", role: "pupil", app: "editor", ums: T });
+    expect(plan("?ums=<script>")).toEqual({ view: "form", role: "pupil", app: null, token: null, register: false });
+    expect(umsStartFor("/api/v1/auth/ums/start", "admin")).toBe("/api/v1/auth/ums/start?app=admin");
+  });
+});

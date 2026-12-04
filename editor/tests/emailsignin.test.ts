@@ -141,3 +141,28 @@ describe("a new school's registration link (shared 0.2.40)", () => {
     expect(seen).toEqual(["/sign-in"]);
   });
 });
+
+describe("school identity service (UMS) sign-in", () => {
+  it("trades the one-time ticket for a session kept in this tab; the UMS tokens never reach the browser", async () => {
+    let sent: unknown = null;
+    const f = (async (url: string, init?: RequestInit) => {
+      if (url.endsWith("/auth/ums/redeem")) { sent = JSON.parse(String(init?.body)); return json({ token: "ku_session", role: "teacher", id: "p-1", app: "admin", expiresAt: "2026-12-04T20:00:00Z" }); }
+      if (url.endsWith("/auth/me")) return json({ role: "teacher", id: "p-1", school: "westfield-high", method: "ums" });
+      return json({}, 404);
+    }) as typeof fetch;
+    const st = new Mem();
+    const { umsSignIn } = await import("../src/emailsignin");
+    const s = await umsSignIn("admin", "", TOKEN, f, st);
+    expect(sent).toEqual({ ticket: TOKEN });
+    expect(s).toMatchObject({ token: "ku_session", role: "teacher", email: true });
+    expect(JSON.parse(st.getItem("kerf.email.admin")!)).toEqual({ token: "ku_session", baseUrl: "" });
+  });
+
+  it("finds the start address only when the server offers it", async () => {
+    const { fetchUmsStart } = await import("../src/emailsignin");
+    const cfg = (body: unknown) => (async () => json(body)) as unknown as typeof fetch;
+    expect(await fetchUmsStart("", cfg({ ums: { startUrl: "/api/v1/auth/ums/start" }, sso: null }))).toEqual({ startUrl: "/api/v1/auth/ums/start", dino: false });
+    expect(await fetchUmsStart("", cfg({ ums: null, sso: {} }))).toBeNull();
+    expect(await fetchUmsStart("", cfg({ ums: { startUrl: "//evil.example/x" } }))).toBeNull();
+  });
+});

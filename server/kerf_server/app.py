@@ -12,6 +12,7 @@ from fastapi.staticfiles import StaticFiles
 
 from . import __version__, errors
 from .api import activities, auth, catalog, classes, cutter, cutter_ws, dxf, groups, jobs, schools, stations, workspace
+from .api import ums as ums_api
 from .config import Settings
 from .db import Database
 from .mcp_layer import routes as mcp_routes
@@ -21,7 +22,7 @@ from .sso import Verifier
 from .stations import Hub
 
 API = "/api/v1"
-_LINK_IN_QUERY = re.compile(r"((?:signin|register)=)[^&\s]+")
+_LINK_IN_QUERY = re.compile(r"([?&](?:signin|register|ums|code|state)=)[^&\s]+")  # sign-in links, UMS tickets, OIDC codes and states
 
 
 class HideLinks(logging.Filter):
@@ -51,6 +52,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         raise ValueError("KERF_SSO_ISSUER (planner-004's public origin) is required when KERF_AUTH_MODE is planner or both")
     if settings.mcp_enabled and settings.sso_enabled and not settings.mcp_aud:
         raise ValueError("KERF_PUBLIC_URL (this server's public origin) or KERF_MCP_AUDIENCE is required to turn on KERF_MCP with DINO sign-in")
+    if settings.ums_enabled and not (settings.oidc_secret and settings.public_url.startswith(("https://", "http://"))):
+        raise ValueError("UMS sign-in needs KERF_SABRE_OIDC_SECRET and KERF_PUBLIC_URL (the callback address is built from it)")
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     db = Database(settings.db_url)
 
@@ -71,6 +74,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.mailer = Mailer.from_settings(settings)  # sign-in links and invites (Resend; kept in memory without RESEND_API)
     app.state.link_throttle = LinkThrottle()
     app.state.sso = Verifier(settings) if settings.sso_enabled else None
+    from .ums import Ums
+
+    app.state.ums = Ums(settings) if settings.ums_enabled else None
     app.state.download_links = {}  # Cutter download links: random link -> expiry (in memory: a restart just means making a new one)
     app.state.hub = Hub(settings.data_dir / "logs", settings.log_max_bytes, settings.log_backups)
     errors.install(app)
@@ -80,6 +86,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     api = APIRouter(prefix=API)
     api.include_router(auth.router)
+    api.include_router(ums_api.router)
     api.include_router(catalog.router)
     api.include_router(schools.router)
     api.include_router(classes.router)

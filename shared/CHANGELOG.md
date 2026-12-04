@@ -2,6 +2,12 @@
 
 Schemas and the API contract are versioned together. Breaking change = major bump + migration note.
 
+## 0.2.49 - sign in with the school identity service (UMS) (additive)
+- `GET /auth/ums/start?app=editor|admin`, `GET /auth/ums/callback` (Keycloak's redirect URI), `POST /auth/ums/pick` (group picker form) and `POST /auth/ums/redeem {ticket}` -> `{token, role, id, app, expiresAt}`. OIDC code + PKCE against Keycloak is done by the server with its client secret; the Keycloak refresh token and the UMS context token never reach the browser. The browser gets a Kerf session token starting `ku_`, which the server renews behind the scenes (context tokens last 15 minutes).
+- `AuthConfig.ums` (`{startUrl}` or null). `GET /auth/me` `method` may be `ums`. `POST /auth/logout` with a `ku_` token also ends the Keycloak session.
+- A UMS sign-in's `id` is the UMS person_id (the context token's `sub`); for people who came from DINO it is the same as their DINO user ID.
+- `schemaVersion` constants, `info.version`, Editor documents moved to `0.2.49`.
+
 ## 0.2.48 - staff fix a waiting file's shapes at the laser (additive)
 - `PUT /jobs/{jobId}/objects {objects}` (teacher, admin, technician; paid feature): replaces the shapes of a file that is waiting (`submitted` or `approved`), e.g. with duplicate lines taken out on the Station page. The file keeps its ticket and place; the whole job is validated against `job.schema.json` and checked for cutting again (open Cut paths stay a warning: the file was already accepted), the estimate and warnings are recomputed and any frame is cleared. Nothing changes on a `422`. `409` for a file that is not waiting. Event `design_changed` `{before, after}` (shape counts).
 - `PUT /jobs/{jobId}/preset` now also treats open Cut paths as a warning (they were accepted when the file was sent), so a file with open paths can be given another material.

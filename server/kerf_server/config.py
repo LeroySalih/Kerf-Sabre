@@ -91,10 +91,28 @@ class Settings:
     mcp_audience: str = ""
     log_max_bytes: int = 5_000_000
     log_backups: int = 5
+    #: Sign in with the school identity service (UMS, docs/AUTH-UMS.md): OIDC code + PKCE against Keycloak, then a UMS context token.
+    #: On when the client secret is set, unless KERF_UMS says otherwise. Needs public_url (the callback address is built from it).
+    ums_enabled: bool = False
+    oidc_issuer: str = "https://auth.mr-salih.org/realms/mrsalih"
+    oidc_client_id: str = "kerf-sabre"
+    #: Keycloak client secret. Env KERF_SABRE_OIDC_SECRET; never commit it or log it.
+    oidc_secret: str = ""
+    ums_url: str = "https://ums.mr-salih.org"
+    #: The `aud` UMS puts in Kerf's context tokens (the app code registered in UMS_APPS).
+    ums_audience: str = "kerf-sabre"
+    #: DINO (planner-004) sign-in, kept behind this flag until UMS sign-in is tested; then it is removed. KERF_DINO_SIGNIN=false turns it off.
+    dino_signin: bool = True
 
     @property
     def sso_enabled(self) -> bool:
-        return self.auth_mode in ("planner", "both")
+        """DINO (planner-004) sign-in."""
+        return self.auth_mode in ("planner", "both") and self.dino_signin
+
+    @property
+    def ums_redirect_uri(self) -> str:
+        """The exact callback address registered on the Keycloak client."""
+        return f"{self.public_url}/api/v1/auth/ums/callback"
 
     @property
     def mcp_resource(self) -> str:
@@ -147,6 +165,13 @@ class Settings:
             admin_email=e.get("KERF_ADMIN_EMAIL", "").strip(),
             mcp_audience=e.get("KERF_MCP_AUDIENCE", "").strip(),
             cors_origins=tuple(o.strip() for o in e.get("KERF_CORS_ORIGINS", "").split(",") if o.strip()),
+            ums_enabled=_bool(e.get("KERF_UMS"), bool(e.get("KERF_SABRE_OIDC_SECRET", "").strip())),
+            oidc_issuer=e.get("KERF_OIDC_ISSUER", "https://auth.mr-salih.org/realms/mrsalih").strip().rstrip("/"),
+            oidc_client_id=e.get("KERF_OIDC_CLIENT_ID", "kerf-sabre").strip(),
+            oidc_secret=e.get("KERF_SABRE_OIDC_SECRET", "").strip(),
+            ums_url=e.get("KERF_UMS_URL", "https://ums.mr-salih.org").strip().rstrip("/"),
+            ums_audience=e.get("KERF_UMS_AUDIENCE", "kerf-sabre").strip(),
+            dino_signin=_bool(e.get("KERF_DINO_SIGNIN"), True),
         )
         return replace_settings(base, **overrides) if overrides else base
 

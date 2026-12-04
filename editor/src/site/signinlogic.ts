@@ -16,6 +16,8 @@ export interface Plan {
   token: string | null;
   /** The token is a new school's registration link (`?register=<token>`, shared 0.2.40): it makes the school, then opens the Admin site. */
   register: boolean;
+  /** A one-time ticket from the school identity service sign-in (`?ums=<ticket>&app=…`): traded for a session, then the app opens. */
+  ums?: string;
 }
 
 const asApp = (v: string | null): App | null => (v === "editor" || v === "admin" ? v : null);
@@ -26,6 +28,11 @@ const TOKEN = /^[A-Za-z0-9_-]{20,200}$/;
 export function planSignIn(search: string): Plan {
   const q = new URLSearchParams(search);
   const app = asApp(q.get("app"));
+  const ums = q.get("ums");
+  if (ums !== null) {
+    return TOKEN.test(ums) ? { view: "busy", role: app === "admin" ? "staff" : "pupil", app: app ?? "editor", token: null, register: false, ums }
+      : { view: "form", role: "pupil", app, token: null, register: false };
+  }
   const reg = q.get("register");
   if (reg !== null) {
     const token = TOKEN.test(reg) ? reg : null;
@@ -39,6 +46,9 @@ export function planSignIn(search: string): Plan {
   if (q.get("link") === "expired") return { view: "expired", role: "staff", app: app ?? "admin", token: null, register: false };
   return { view: "form", role: app === "admin" ? "staff" : "pupil", app, token: null, register: false };
 }
+
+/** Where the school identity service sign-in (UMS) starts for this app: the Kerf Server sends the browser on to Keycloak. */
+export const umsStartFor = (startUrl: string, app: App): string => `${startUrl}?app=${app}`;
 
 /** Whose DINO sign-in a button starts. Pupils always use the Editor's. Staff use the Admin site's, unless the Editor sent them here. */
 export const dinoAppFor = (role: Role, hint: App | null): App => (role === "pupil" ? "editor" : hint ?? "admin");

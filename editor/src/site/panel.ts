@@ -2,12 +2,12 @@
 // sign-in (DINO; staff email + password; a Pupil Card) and, for an emailed link (invite, reset, registration), shows Choose a password
 // and trades the link with that password before going on to /editor/ or /admin/, where the session is picked up again from this tab's
 // sessionStorage. The decisions are in signinlogic.ts and ../staffpassword.ts (tested).
-import { askForReset, cardSignIn, cleanLinkFromAddress, finishEmailSignIn, finishRegistration, passwordSignIn } from "../emailsignin";
+import { askForReset, cardSignIn, cleanLinkFromAddress, fetchUmsStart, finishEmailSignIn, finishRegistration, passwordSignIn, umsSignIn } from "../emailsignin";
 import { ServerError } from "../server";
 import { takeProblem } from "../signinpage";
 import { beginSignIn, fetchAuthConfig } from "../sso";
 import { RULES, checkForgot, checkNewPassword, checkSignIn, schoolChoices } from "../staffpassword";
-import { destinationFor, dinoAppFor, emailAppFor, planSignIn, viewAfterLinkError, type Role, type View } from "./signinlogic";
+import { destinationFor, dinoAppFor, emailAppFor, planSignIn, umsStartFor, viewAfterLinkError, type Role, type View } from "./signinlogic";
 
 const text = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 const base = (): string => (location.protocol.startsWith("http") ? location.origin : "");
@@ -62,6 +62,22 @@ export function mountPanel(root: HTMLElement): void {
       await beginSignIn(dinoAppFor(role, hint), base(), cfg.sso, location, (url) => location.assign(url));
     } catch (e) { alert(text(e)); dino.removeAttribute("aria-busy"); }
   })());
+
+  // the school identity service (UMS): shown when the server offers it; the DINO button goes once the server has DINO switched off
+  const umsBtn = one<HTMLButtonElement>("[data-ums]");
+  void fetchUmsStart(base()).then((cfg) => {
+    if (!cfg) return;
+    umsBtn.hidden = false;
+    if (!cfg.dino) dino.hidden = true;
+    umsBtn.addEventListener("click", () => { umsBtn.setAttribute("aria-busy", "true"); location.assign(umsStartFor(cfg.startUrl, dinoAppFor(role, hint))); });
+  });
+  if (plan.ums) {
+    const umsApp = plan.app ?? "editor";
+    cleanLinkFromAddress(); // the ticket works once: never leave it in the address bar or history
+    void umsSignIn(umsApp, base(), plan.ums)
+      .then(() => location.replace(destinationFor(umsApp, umsApp === "editor" ? station() : null)))
+      .catch((e) => { choose(umsApp === "admin" ? "staff" : "pupil"); show("form"); alert(text(e)); });
+  }
 
   const busy = (b: HTMLButtonElement, on: boolean) => { if (on) b.setAttribute("aria-busy", "true"); else b.removeAttribute("aria-busy"); };
   // "Show password" ticks show the boxes they name

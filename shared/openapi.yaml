@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Kerf API
-  version: 0.2.48
+  version: 0.2.49
   description: |
     Contract between Kerf Editor, Kerf Server and Kerf Cutter. Versioned with the JSON schemas in this folder.
     Units mm, bed space Y-up. Pupils are identified by pupil ID only, never name. Uploaded file names are never stored.
@@ -87,9 +87,69 @@ paths:
               schema: {$ref: "#/components/schemas/AuthConfig"}
   /auth/logout:
     post:
-      summary: End this session (revokes the token that was used)
+      summary: End this session (revokes the token that was used). For a UMS sign-in it also ends the Keycloak session.
       responses:
         "204": {description: Signed out}
+  /auth/ums/start:
+    get:
+      summary: "Sign in with the school identity service (UMS; shared 0.2.49). A browser navigation: 302 to Keycloak (code + PKCE S256, scope openid)."
+      description: Sets a short-lived HttpOnly cookie that ties the return to this browser. 404 `ums_off` when the server does not offer UMS sign-in.
+      security: []
+      parameters:
+        - {name: app, in: query, schema: {enum: [editor, admin], default: editor}}
+      responses:
+        "302": {description: To Keycloak}
+  /auth/ums/callback:
+    get:
+      summary: "Keycloak's redirect URI (exactly <KERF_PUBLIC_URL>/api/v1/auth/ums/callback). Signs in, or shows a group picker."
+      description: |
+        The server trades the code with its client secret, asks UMS for the account's groups and a context token, checks it (JWKS, iss, aud,
+        exp, nbf) and finds the Kerf school linked to the UMS group (a teacher or admin of an unknown group makes a free school while
+        registration is open). One group: 303 to `/sign-in?ums=<ticket>&app=<app>`. Several: an HTML page to choose one (`POST /auth/ums/pick`).
+        A problem is an HTML page with a plain reason (400). The Keycloak and UMS tokens stay on the server.
+      security: []
+      responses:
+        "303": {description: "To the sign-in page with a one-time ticket"}
+        "200": {description: "The group picker (HTML)"}
+        "400": {description: "Sign-in did not work (HTML)"}
+  /auth/ums/pick:
+    post:
+      summary: The group picker's form (`login`, `group`). Same answers as the callback.
+      security: []
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema: {type: object, properties: {login: {type: string}, group: {type: string}}}
+      responses:
+        "303": {description: "To the sign-in page with a one-time ticket"}
+        "400": {description: "Sign-in did not work (HTML)"}
+  /auth/ums/redeem:
+    post:
+      summary: The sign-in page trades its one-time ticket (two minutes, once) for a Kerf session token (`ku_...`).
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [ticket], properties: {ticket: {type: string}}}
+      responses:
+        "200":
+          description: Signed in
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  token: {type: string}
+                  role: {enum: [pupil, teacher, admin, technician]}
+                  id: {type: string, description: "The UMS person_id (the context token's sub)"}
+                  app: {enum: [editor, admin]}
+                  expiresAt: {type: string, format: date-time}
+        "401":
+          description: "`bad_ticket`: used, expired or unknown"
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
   /schools/{schoolId}:
     patch:
       summary: Site admin (Platform). Set a school's plan (free or paid) or rename it.
@@ -1742,6 +1802,11 @@ components:
         email: {type: boolean, description: "Staff have Kerf accounts (email and password)"}
         password: {type: boolean, description: "Staff sign in with email and password (POST /auth/staff/login; shared 0.2.47)"}
         registration: {type: boolean, description: "Free schools may register themselves at /register (POST /auth/register). False: the page says registration is closed (shared 0.2.40)"}
+        ums:
+          type: [object, "null"]
+          description: "Sign in with the school identity service (shared 0.2.49): send the browser to `startUrl?app=editor|admin`. Null when the server does not offer it."
+          properties:
+            startUrl: {type: string}
         sso:
           type: [object, "null"]
           description: "Present unless mode is pins. The Editor and Admin start an Authorization Code + PKCE (S256) sign-in against `authorizeUrl`; no client secret."

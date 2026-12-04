@@ -33,14 +33,24 @@ def me(request: Request, p: Principal = Depends(current_principal), s: Session =
 
     if looks_like_jwt(raw):
         method = "dino"
+    elif raw.startswith("ku_"):
+        method = "ums"
     else:
         tok = s.scalar(select(Token).where(Token.token_hash == hash_token(raw)))
         method = tok.method if tok is not None else None
     return {"method": method,"role": p.role, "id": p.id, "school": p.school, "siteAdmin": p.site_admin, "plan": plan_of(row) if p.school else None,
             "schoolName": row.name if row else None, "schoolCode": row.code if row else None,
             # staff see their own name (DINO's, from sign-in, or their staff account's); never sent for pupils or stations
-            "name": ps.staff_name(s, p.school, p.id) if p.role in ("teacher", "admin", "technician") else None,
+            "name": _staff_name(request, s, p, method, raw) if p.role in ("teacher", "admin", "technician") else None,
             "features": now["features"] if now else None, "limits": now["limits"] if now else None}
+
+
+def _staff_name(request: Request, s: Session, p: Principal, method: str | None, raw: str) -> str | None:
+    if method == "ums":  # read from UMS for this answer only: names stay in UMS (Saudi Arabia), never stored here
+        from ..services_ums import display_name
+
+        return display_name(request.app.state.db, getattr(request.app.state, "ums", None), raw)
+    return ps.staff_name(s, p.school, p.id)
 
 
 @router.get("/auth/config")
@@ -63,6 +73,9 @@ def login(request: Request, body: dict[str, Any] = Body(...), s: Session = Depen
 def profile(request: Request, p: Principal = Depends(current_principal), s: Session = Depends(get_session)) -> dict[str, str | None]:
     """Remember this DINO person's display name so staff see it instead of an ID. Asks DINO (userinfo, with the caller's own token); the
     name is stored for staff of their school only, never logged and never an email. A failure is not an error: the ID is shown instead."""
+    raw = bearer(request) or ""
+    if raw.startswith("ku_"):  # a UMS sign-in: the name stays in UMS; staff get it back for this answer only
+        return {"name": _staff_name(request, s, p, "ums", raw) if p.role in ("teacher", "admin", "technician") else None}
     sso = getattr(request.app.state, "sso", None)
     if sso is None or p.role not in SSO_ROLES:
         return {"name": None}
@@ -76,7 +89,13 @@ def profile(request: Request, p: Principal = Depends(current_principal), s: Sess
 
 @router.post("/auth/logout", status_code=204)
 def logout(request: Request, _: Principal = Depends(current_principal), s: Session = Depends(get_session)):
-    row = s.scalar(select(Token).where(Token.token_hash == hash_token(bearer(request) or "")))
+    raw = bearer(request) or ""
+    if raw.startswith("ku_"):  # a UMS sign-in: also end the Keycloak session, so UMS stops renewing it
+        from ..services_ums import logout as ums_logout
+
+        ums_logout(request.app.state.db, getattr(request.app.state, "ums", None), raw)
+        return Response(status_code=204)
+    row = s.scalar(select(Token).where(Token.token_hash == hash_token(raw)))
     if row is not None and row.expires_at is not None:  # only login sessions: an administrator's token is revoked with kerf-admin
         row.revoked = True
     return Response(status_code=204)

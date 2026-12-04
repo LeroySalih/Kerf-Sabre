@@ -82,7 +82,7 @@ def issue_token(db: Database, role: str, subject_id: str, label: str | None = No
 def lookup(session: Session, token: str, people_tokens: bool = True) -> Principal | None:
     """`people_tokens` False (DINO is the only way in): only stations and the platform owner may hold a stored token."""
     row = session.scalar(select(Token).where(Token.token_hash == hash_token(token), Token.revoked.is_(False)))
-    if row is not None and not people_tokens and row.role in PERSON_ROLES and row.method not in ("password", "email", "group"):
+    if row is not None and not people_tokens and row.role in PERSON_ROLES and row.method not in ("password", "email", "group", "ums"):
         return None  # sessions from staff email + password, an emailed link (before passwords) or a Pupil Card are allowed alongside DINO
     if row is None or (row.expires_at is not None and as_utc(row.expires_at) <= utcnow()):
         return None  # unknown, revoked or expired
@@ -119,6 +119,15 @@ def current_principal(request: Request) -> Principal:
                     raise ApiError(403, "archived", "Your Kerf account has been archived. Ask your teacher.")
         return p
     db: Database = request.app.state.db
+    from .ums import TOKEN_PREFIX
+
+    if token.startswith(TOKEN_PREFIX):  # a UMS sign-in: the server renews its context token when it is about to run out
+        ums = getattr(request.app.state, "ums", None)
+        if ums is None:
+            raise ApiError(401, "unauthorized", "Sign-in with the school identity service is not turned on for this server.")
+        from .services_ums import principal
+
+        return principal(db, ums, request.app.state.settings, token)
     with db.session() as s:
         p = lookup(s, token, request.app.state.settings.auth_mode != "planner")
     if p is None:

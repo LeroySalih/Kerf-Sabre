@@ -25,6 +25,7 @@ export function cleanLinkFromAddress(loc: Location = location, hist: History = h
   const q = new URLSearchParams(loc.search);
   q.delete("signin");
   q.delete("register");
+  q.delete("ums");
   const rest = q.toString();
   try { hist.replaceState(null, "", `${loc.pathname}${rest ? `?${rest}` : ""}`); } catch { /* fine */ }
 }
@@ -97,6 +98,28 @@ export async function cardSignIn(baseUrl: string, card: { schoolCode: string; gr
   if (r.expiresAt) s.expiresAt = r.expiresAt;
   keep("editor", r.token, base, st);
   return s;
+}
+
+/** The school identity service (UMS) sign-in came back with a one-time ticket: trade it for a Kerf session, kept for this tab like the
+ * others (sessionStorage `kerf.email.<app>`), so /editor/ or /admin/ picks it up. The UMS tokens themselves stay on the Kerf Server. */
+export async function umsSignIn(app: App, baseUrl: string, ticket: string, f: Fetch = fetch, st: Storage = sessionStorage): Promise<Session> {
+  const base = normaliseBase(baseUrl);
+  const r = await request<{ token: string; expiresAt?: string }>({ baseUrl: base, token: "" }, "POST", "/auth/ums/redeem", { ticket }, f);
+  const s = await sessionFrom(base, r.token, f);
+  if (r.expiresAt) s.expiresAt = r.expiresAt;
+  keep(app, r.token, base, st);
+  return s;
+}
+
+/** Where the server's school identity service sign-in starts, or null when the server does not offer it. */
+export async function fetchUmsStart(baseUrl: string, f: Fetch = fetch): Promise<{ startUrl: string; dino: boolean } | null> {
+  try {
+    const res = await f(`${normaliseBase(baseUrl)}/api/v1/auth/config`);
+    if (!res.ok) return null;
+    const c = (await res.json()) as { ums?: { startUrl?: unknown } | null; sso?: unknown };
+    const u = c.ums?.startUrl;
+    return typeof u === "string" && u.startsWith("/") && !u.startsWith("//") ? { startUrl: u, dino: !!c.sso } : null;
+  } catch { return null; }
 }
 
 /** After a reload: the tab's email session, if it is still good. */

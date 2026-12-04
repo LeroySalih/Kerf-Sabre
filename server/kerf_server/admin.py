@@ -65,6 +65,11 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("list-tokens", help="list who holds a token (never shows the tokens)")
     r = sub.add_parser("revoke", help="revoke every token held by an ID")
     r.add_argument("--id", required=True)
+    um = sub.add_parser("ums-migrate", help="move people onto UMS person_ids (dry run unless --apply; re-runnable; IDs only in the output)")
+    um.add_argument("--map", required=True, help="CSV from the UMS server: person_id,dino_user_id,email_sha256[,group_id] ('-' = stdin)")
+    um.add_argument("--link", action="append", default=[], metavar="SCHOOL=GROUP", help="link a Kerf school to its UMS group id (repeatable)")
+    um.add_argument("--group", help="only use map rows of this UMS group id")
+    um.add_argument("--apply", action="store_true", help="make the changes (without it nothing is changed)")
     args = ap.parse_args(argv)
 
     db, cfg = _db()
@@ -133,6 +138,18 @@ def main(argv: list[str] | None = None) -> int:
                 tok.revoked = True
                 n += 1
         print(f"Revoked {n} token(s) for {args.id}.")
+    elif args.cmd == "ums-migrate":
+        from . import ums_migrate as um_
+
+        links = []
+        for item in args.link:
+            school, _, group = item.partition("=")
+            if not school or not group:
+                raise SystemExit("--link is SCHOOL=GROUP, e.g. --link main=0b7c...")
+            links.append((school.strip(), group.strip().lower()))
+        with (sys.stdin if args.map == "-" else open(args.map, newline="")) as f:
+            m = um_.read_map(f, args.group)
+        um_.run(db, m, links, apply=args.apply)
     return 0
 
 

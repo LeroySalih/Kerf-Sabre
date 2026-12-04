@@ -32,6 +32,8 @@ class School(Base):
     #: A free school's own terms (`services_terms`): a copy of Kerf's default terms made when it registered, edited only by
     #: the site admin. NULL for a paid school (everything) or a free school from before terms (given a copy at start-up).
     terms: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    #: The UMS group this school is (docs/AUTH-UMS.md). UMS sign-ins with this `grp` belong here; NULL: not linked to UMS.
+    ums_group_id: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -366,3 +368,42 @@ class Identity(Base):
     school_id: Mapped[str] = mapped_column(String(32), index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     last_seen: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class UmsSession(Base):
+    """One UMS sign-in, from the trip to Keycloak to signing out (docs/AUTH-UMS.md). The Keycloak refresh token and the current context
+    token are kept here, encrypted, and never leave the server; the browser holds only a Kerf session token (`ku_...`). IDs only: no names
+    or emails. stage: login (sent to Keycloak) -> pick (choosing a group) -> ready (a one-time ticket waits for the sign-in page) -> active."""
+
+    __tablename__ = "ums_sessions"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    stage: Mapped[str] = mapped_column(String(8))
+    app: Mapped[str] = mapped_column(String(8), default="editor")
+    state_hash: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    verifier_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
+    ticket_hash: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    token_hash: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    refresh_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
+    access_enc: Mapped[str | None] = mapped_column(Text, nullable=True)  # only while a group is being picked
+    context_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
+    groups: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON, nullable=True)  # the picker's choices: group ids and names
+    group_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    person_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    role: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    school_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    sid: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    ent: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    context_exp: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class UmsMigration(Base):
+    """What `kerf-admin ums-migrate --apply` changed: a Kerf person ID re-keyed to a UMS person_id. IDs only. Lets a re-run skip done work."""
+
+    __tablename__ = "ums_migrations"
+    old_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    new_id: Mapped[str] = mapped_column(String(64), index=True)
+    matched_on: Mapped[str] = mapped_column(String(16))  # dino-id | email
+    rows: Mapped[int] = mapped_column(Integer, default=0)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

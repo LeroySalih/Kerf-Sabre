@@ -49,6 +49,8 @@ export function planSignIn(search: string): Plan {
 
 /** Where the school identity service sign-in (UMS) starts for this app: the Kerf Server sends the browser on to Keycloak. */
 export const umsStartFor = (startUrl: string, app: App): string => `${startUrl}?app=${app}`;
+/** A pupil with a card from the school account (school code, pupil ID, PIN): the server asks Keycloak for its pupil card form. */
+export const umsPupilCardStart = (startUrl: string): string => `${umsStartFor(startUrl, "editor")}&pupil=pin`;
 
 /** Whose DINO sign-in a button starts. Pupils always use the Editor's. Staff use the Admin site's, unless the Editor sent them here. */
 export const dinoAppFor = (role: Role, hint: App | null): App => (role === "pupil" ? "editor" : hint ?? "admin");

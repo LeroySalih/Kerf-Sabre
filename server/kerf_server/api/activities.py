@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Body, Depends, Response
+from fastapi import APIRouter, Body, Depends, Request, Response
 from sqlalchemy.orm import Session
 
 from .. import services_activities as sa
@@ -11,6 +11,7 @@ from .. import services_jobs as sj
 from ..deps import ACTIVITIES, get_session
 from ..errors import ApiError
 from ..security import Principal, require
+from ..services_umsclasses import rosters_of
 
 router = APIRouter(tags=["activities"])
 T = Depends(require("teacher"))
@@ -54,26 +55,26 @@ def reorder(code: str, body: dict[str, Any] = Body(...), who: Principal = T, s: 
 
 
 @router.get("/classes/{code}/progress", dependencies=ACTIVITIES)
-def progress(code: str, who: Principal = T, s: Session = Depends(get_session)):
-    return sa.progress(s, who, code)
+def progress(request: Request, code: str, who: Principal = T, s: Session = Depends(get_session)):
+    return sa.progress(s, who, code, rosters=rosters_of(request))
 
 
 @router.get("/classes/{code}/activities/{activity_id}/work/{pupil_id}", dependencies=ACTIVITIES)
-def pupil_work(code: str, activity_id: str, pupil_id: str, who: Principal = T, s: Session = Depends(get_session)):
-    return sa.pupil_work(s, who, code, activity_id, pupil_id)
+def pupil_work(request: Request, code: str, activity_id: str, pupil_id: str, who: Principal = T, s: Session = Depends(get_session)):
+    return sa.pupil_work(s, who, code, activity_id, pupil_id, rosters=rosters_of(request))
 
 
 @router.post("/classes/{code}/activities/{activity_id}/work/{pupil_id}/feedback", status_code=201, dependencies=ACTIVITIES)
-def give_feedback(code: str, activity_id: str, pupil_id: str, body: dict[str, Any] = Body(...), who: Principal = T, s: Session = Depends(get_session)):
-    f = sa.add_feedback(s, who, code, activity_id, pupil_id, body)
+def give_feedback(request: Request, code: str, activity_id: str, pupil_id: str, body: dict[str, Any] = Body(...), who: Principal = T, s: Session = Depends(get_session)):
+    f = sa.add_feedback(s, who, code, activity_id, pupil_id, body, rosters=rosters_of(request))
     s.flush()
     return sa.feedback_doc(f)
 
 
 @router.get("/classes/{code}/pupils/{pupil_id}/jobs")
-def pupil_files(code: str, pupil_id: str, who: Principal = T, s: Session = Depends(get_session)):
+def pupil_files(request: Request, code: str, pupil_id: str, who: Principal = T, s: Session = Depends(get_session)):
     """A pupil's files, for the teacher who looks after their class."""
-    return [sj.to_doc(j) for j in sa.pupil_jobs(s, who, code, pupil_id)]
+    return [sj.to_doc(j) for j in sa.pupil_jobs(s, who, code, pupil_id, rosters=rosters_of(request))]
 
 
 # ---- pupil

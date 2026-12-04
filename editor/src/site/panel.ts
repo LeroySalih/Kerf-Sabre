@@ -6,7 +6,7 @@ import { askForReset, cardSignIn, cleanLinkFromAddress, fetchUmsStart, finishEma
 import { ServerError } from "../server";
 import { takeProblem } from "../signinpage";
 import { RULES, checkForgot, checkNewPassword, checkSignIn, schoolChoices } from "../staffpassword";
-import { destinationFor, dinoAppFor, emailAppFor, planSignIn, umsStartFor, viewAfterLinkError, type Role, type View } from "./signinlogic";
+import { destinationFor, dinoAppFor, emailAppFor, planSignIn, umsPupilCardStart, umsStartFor, viewAfterLinkError, type Role, type View } from "./signinlogic";
 
 const text = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 const base = (): string => (location.protocol.startsWith("http") ? location.origin : "");
@@ -60,6 +60,13 @@ export function mountPanel(root: HTMLElement): void {
     const cfg = await fetchUmsStart(base());
     if (!cfg) { alert("Can't reach the DINO sign-in right now. Check your network and try again."); dino.removeAttribute("aria-busy"); return; }
     location.assign(umsStartFor(cfg.startUrl, dinoAppFor(role, hint)));
+  })());
+  // A card from the school account (school code, pupil ID, PIN; no group code): Keycloak's own pupil card form
+  one<HTMLButtonElement>("[data-card-ums]").addEventListener("click", () => void (async () => {
+    alert("");
+    const cfg = await fetchUmsStart(base());
+    if (!cfg) { alert("Can't reach the school sign-in right now. Check your network and try again."); return; }
+    location.assign(umsPupilCardStart(cfg.startUrl));
   })());
   if (plan.ums) {
     const umsApp = plan.app ?? "editor";

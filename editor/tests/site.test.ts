@@ -209,5 +209,7 @@ describe("school identity service (UMS) sign-in", () => {
     expect(plan(`?ums=${T}`)).toMatchObject({ view: "busy", role: "pupil", app: "editor", ums: T });
     expect(plan("?ums=<script>")).toEqual({ view: "form", role: "pupil", app: null, token: null, register: false });
     expect(umsStartFor("/api/v1/auth/ums/start", "admin")).toBe("/api/v1/auth/ums/start?app=admin");
+    const { umsPupilCardStart } = await import("../src/site/signinlogic");
+    expect(umsPupilCardStart("/api/v1/auth/ums/start")).toBe("/api/v1/auth/ums/start?app=editor&pupil=pin");
   });
 });

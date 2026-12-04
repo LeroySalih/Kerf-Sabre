@@ -102,6 +102,28 @@ def utc(ts: float) -> datetime:
     return datetime.fromtimestamp(ts, tz=timezone.utc)
 
 
+def _ok_id(v: Any) -> bool:
+    return isinstance(v, str) and 0 < len(v) <= 64 and set(v) <= ID_OK
+
+
+def _text(v: Any, n: int) -> str | None:
+    return v.strip()[:n] or None if isinstance(v, str) else None
+
+
+def classes_from_caps(caps: Any) -> dict[str, Any]:
+    """The class ids in the context token: `{"teacher": [ids] or "*", "pupil": [ids]}` ("*" = too many to list: ask UMS)."""
+    out: dict[str, Any] = {"teacher": [], "pupil": []}
+    for c in caps if isinstance(caps, list) else []:
+        if not isinstance(c, dict) or c.get("r") not in out:
+            continue
+        ids = c.get("classes")
+        if ids == "*":
+            out[c["r"]] = "*"
+        elif isinstance(ids, list) and out[c["r"]] != "*":
+            out[c["r"]] += [i for i in ids if _ok_id(i) and i not in out[c["r"]]]
+    return out
+
+
 def role_from_caps(caps: Any) -> str | None:
     """A Kerf role from the context token's capacities: school_admin or group_admin > teacher > technician > pupil.
     A guardian alone cannot use Kerf (None)."""
@@ -148,9 +170,12 @@ class Ums:
             return self._locks.setdefault(sid, threading.Lock())
 
     # Keycloak
-    def authorize_url(self, state: str, challenge: str) -> str:
+    def authorize_url(self, state: str, challenge: str, pupil_pin: bool = False) -> str:
+        """`pupil_pin`: Keycloak shows its pupil card form (school code, pupil ID, PIN) instead of email and password."""
         q = {"response_type": "code", "client_id": self.cfg.oidc_client_id, "redirect_uri": self.cfg.ums_redirect_uri, "scope": "openid",
              "state": state, "code_challenge": challenge, "code_challenge_method": "S256"}
+        if pupil_pin:
+            q.update(pupil_login="pin", prompt="login")
         return f"{self.cfg.oidc_issuer}/protocol/openid-connect/auth?{urllib.parse.urlencode(q)}"
 
     def _token(self, form: dict[str, str]) -> dict[str, Any]:
@@ -214,6 +239,45 @@ class Ums:
 
     def person(self, context_token: str) -> dict[str, Any]:
         return self._ums("GET", "/v1/me/person", context_token)
+
+    # classes and rosters (docs/AUTH-UMS.md, "Classes come from UMS")
+    def my_classes(self, context_token: str) -> list[dict[str, Any]]:
+        """`[{id, code, name, role, school_id}]`: the classes this person is in (as teacher or pupil). Ids and class names only."""
+        doc = self._ums("GET", "/v1/me/classes", context_token)
+        rows = doc.get("classes") if isinstance(doc, dict) else None
+        out = []
+        for c in rows if isinstance(rows, list) else []:
+            if not isinstance(c, dict) or not _ok_id(c.get("id")):
+                continue
+            out.append({"id": c["id"], "code": _text(c.get("code"), 64), "name": _text(c.get("name"), 128), "role": _text(c.get("role"), 16),
+                        "school": _text(c.get("school_id"), 64)})
+        return out
+
+    def class_members(self, context_token: str, class_id: str) -> dict[str, Any]:
+        """`{class: {id, code, name}, members: [{person_id, role, name, pupil_code}]}`. UMS also sends emails and usernames: they are
+        dropped here and never reach the rest of Kerf. Names are for staff screens only: never stored or logged."""
+        doc = self._ums("GET", f"/v1/classes/{urllib.parse.quote(class_id, safe='')}/members", context_token)
+        cls = doc.get("class") if isinstance(doc, dict) and isinstance(doc.get("class"), dict) else {}
+        members = []
+        for m in doc.get("members", []) if isinstance(doc, dict) and isinstance(doc.get("members"), list) else []:
+            if not isinstance(m, dict) or not _ok_id(m.get("person_id")):
+                continue
+            name = " ".join(p.strip() for p in (m.get("given_name"), m.get("family_name")) if isinstance(p, str) and p.strip())
+            members.append({"person_id": m["person_id"], "role": _text(m.get("role"), 16), "name": name[:128] or None,
+                            "pupil_code": _text(m.get("pupil_code"), 32)})
+        return {"class": {"id": class_id, "code": _text(cls.get("code"), 64), "name": _text(cls.get("name"), 128)}, "members": members}
+
+    def create_pupils(self, context_token: str, class_id: str, pupils: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """New PIN pupils in a UMS class: `[{given_name, family_name?, pupil_id?}]` -> `[{person_id, school_code, pupil_id, pin}]`.
+        The PINs are shown once (for printing cards) and never stored or logged."""
+        doc = self._ums("POST", f"/v1/classes/{urllib.parse.quote(class_id, safe='')}/pupils", context_token, pupils)  # type: ignore[arg-type]
+        rows = doc.get("pupils") if isinstance(doc, dict) else None
+        return [{k: r.get(k) for k in ("person_id", "school_code", "pupil_id", "pin")} for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
+
+    def reset_pin(self, context_token: str, person_id: str) -> dict[str, Any]:
+        """A new PIN for a PIN pupil: `{username, pin}` (shown once)."""
+        doc = self._ums("POST", f"/v1/persons/{urllib.parse.quote(person_id, safe='')}/pin", context_token, {})
+        return doc if isinstance(doc, dict) else {}
 
     # context tokens
     def _refresh_keys(self) -> None:

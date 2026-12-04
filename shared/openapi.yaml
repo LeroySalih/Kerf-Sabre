@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Kerf API
-  version: 0.2.49
+  version: 0.2.50
   description: |
     Contract between Kerf Editor, Kerf Server and Kerf Cutter. Versioned with the JSON schemas in this folder.
     Units mm, bed space Y-up. Pupils are identified by pupil ID only, never name. Uploaded file names are never stored.
@@ -97,6 +97,7 @@ paths:
       security: []
       parameters:
         - {name: app, in: query, schema: {enum: [editor, admin], default: editor}}
+        - {name: pupil, in: query, description: "pin: a pupil with a card from the school account; Keycloak shows its pupil card form (school code, pupil ID, PIN) (shared 0.2.50)", schema: {enum: [pin]}}
       responses:
         "302": {description: To Keycloak}
   /auth/ums/callback:
@@ -525,7 +526,7 @@ paths:
         "409": {description: "`already_decided`"}
   /classes/{code}/passwords:
     post:
-      summary: Teacher. New two-word passwords for the group's pupils (all, or pupilIds), for printing Pupil Cards. Old passwords stop working and the pupils are signed out. Shown once
+      summary: Teacher. New two-word passwords for the group's pupils (all, or pupilIds), for printing Pupil Cards. Old passwords stop working and the pupils are signed out. Shown once. For a UMS class, new UMS PINs with pupilCode and schoolCode; pupils who sign in with an email are skipped (shared 0.2.50)
       parameters:
         - {name: code, in: path, required: true, schema: {type: string}}
       requestBody:
@@ -533,33 +534,7 @@ paths:
           application/json:
             schema: {type: object, properties: {pupilIds: {type: array, items: {type: string}}}}
       responses:
-        "200": {description: OK, content: {application/json: {schema: {type: array, items: {type: object, properties: {pupilId: {type: string}, password: {type: string}, displayName: {type: string}}}}}}}
-  /dino/classes:
-    get:
-      summary: Teacher signed in with DINO. Their own DINO classes (asked of DINO with their sign-in), each with the Kerf group it is already imported as. 409 dino_needed for any other sign-in; 502 groups_unavailable when DINO cannot answer
-      responses:
-        "200": {description: OK, content: {application/json: {schema: {type: array, items: {type: object, properties: {id: {type: string}, name: {type: string}, subject: {type: [string, "null"]}, yearGroup: {type: [string, "null"]}, pupilCount: {type: integer}, importedAs: {type: [string, "null"]}, archived: {type: boolean}}}}}}}
-  /dino/classes/import:
-    post:
-      summary: Teacher signed in with DINO. Make a Kerf group for each chosen DINO class (its code is the DINO class id when free, else one Kerf makes; named after it; owned by the teacher; its pupils' DINO IDs; source dino; no join code). A class already imported is reported, not imported again. Free limits apply
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: {type: object, required: [ids], properties: {ids: {type: array, items: {type: string}, maxItems: 50}}}
-      responses:
-        "201": {description: Imported, content: {application/json: {schema: {type: array, items: {type: object, properties: {dinoId: {type: string}, code: {type: string}, name: {type: string}, already: {type: boolean}, pupils: {type: integer}, conflicts: {type: array, items: {type: string}}}}}}}}
-  /classes/{code}/dino-sync:
-    post:
-      summary: Teacher signed in with DINO. Compare a DINO-imported group with its DINO class (apply false, the default, changes nothing) or apply the changes. Pupils no longer in the class leave this group only (archived if in no other group, files kept). 409 not_linked for a group not imported from DINO
-      parameters:
-        - {name: code, in: path, required: true, schema: {type: string}}
-      requestBody:
-        content:
-          application/json:
-            schema: {type: object, properties: {apply: {type: boolean, default: false}}}
-      responses:
-        "200": {description: OK, content: {application/json: {schema: {type: object, properties: {code: {type: string}, name: {type: string}, add: {type: array, items: {type: string}}, remove: {type: array, items: {type: string}}, applied: {type: boolean}, conflicts: {type: array, items: {type: string}}}}}}}
+        "200": {description: OK, content: {application/json: {schema: {type: array, items: {type: object, properties: {pupilId: {type: string}, pupilCode: {type: [string, "null"]}, schoolCode: {type: [string, "null"]}, password: {type: string}, displayName: {type: string}}}}}}}
   /classes:
     get:
       summary: Teacher. My classes (the ones I created, plus shared ones) and how many pupils are in each. Another teacher's class is invisible to me. Archived groups are left out unless archived=true (then only they are listed).
@@ -622,7 +597,7 @@ paths:
             application/json:
               schema: {type: array, items: {$ref: "#/components/schemas/ClassPupil"}}
     post:
-      summary: Teacher. Add pupil IDs to the class. New pupils get a random PIN, returned once and never stored in the clear. A pupil may be in several groups of their school.
+      summary: Teacher. Add pupil IDs to the class. New pupils get a random PIN, returned once and never stored in the clear. A pupil may be in several groups of their school. For a UMS class (shared 0.2.50) the pupils are made in UMS with a PIN; each needs a name (send pupils as a list of name and optional id, up to 60); pupilIds or generate is 422 names_needed); created items carry pupilCode and schoolCode for the card; an ID UMS already has is reported in conflicts.
       requestBody:
         required: true
         content:
@@ -669,7 +644,7 @@ paths:
         "204": {description: Removed}
   /pupils/{pupilId}/reset-pin:
     post:
-      summary: Teacher. New random PIN (returned once), lockout cleared, existing sessions ended
+      summary: Teacher. New random PIN (returned once), lockout cleared, existing sessions ended. In a school linked to UMS, a UMS pupil gets a new UMS PIN (with pupilCode and schoolCode); 409 not_pin_pupil for a pupil who signs in with an email (shared 0.2.50)
       parameters:
         - {name: pupilId, in: path, required: true, schema: {type: string}}
       responses:
@@ -1738,16 +1713,17 @@ components:
     ClassInfo:
       type: object
       required: [code, pupilCount]
+      description: "In a school linked to UMS, its classes come from UMS (shared 0.2.50): source ums, label = the UMS class name, pupilCount null, joinCode null, teacherId null. Only Kerf's own settings change here (requireApproval, archived, laser); the name and pupils are changed in UMS (409 ums_class)."
       properties:
         code: {type: string}
         label: {type: [string, "null"]}
         teacherId: {type: [string, "null"], description: "The teacher who looks after the class; null for a shared class any teacher may manage"}
-        pupilCount: {type: integer}
+        pupilCount: {type: [integer, "null"], description: "Null for a UMS class (its roster is in UMS)"}
         requireApproval: {type: boolean, description: "Whether a teacher must approve this class's files before they can be cut. A pupil in several groups needs approval if any of their groups asks for it"}
         joinCode: {type: [string, "null"], description: "What pupils type to join or sign in through the group (unique in the school; the code unless a teacher set another). Null for a group imported from DINO: its pupils come from DINO and nobody joins it by code"}
         teacherName: {type: [string, "null"], description: "The teacher's name when Kerf has one (their DINO name from sign-in, or their staff account's name)"}
         archived: {type: boolean}
-        source: {enum: [manual, csv, dino, google, microsoft], description: "Where the group came from"}
+        source: {enum: [manual, csv, dino, ums, google, microsoft], description: "Where the group came from. ums: a UMS class (shared 0.2.50). dino: imported from DINO before UMS, waiting to be linked to its UMS class (kerf-admin ums-classes)"}
         laser: {type: boolean, description: "A laser group: may send files to the laser while the school's terms limit laser groups. Set by a school admin with PUT /classes/{code} {laser}"}
         joinRequests: {type: integer, description: "Pupils waiting to join the group (POST /groups/join), for a badge (shared 0.2.47)"}
     CameraCalibration:
@@ -1773,7 +1749,9 @@ components:
       type: object
       required: [pupilId, locked]
       properties:
-        pupilId: {type: string}
+        pupilId: {type: string, description: "For a UMS class, the UMS person_id"}
+        pupilCode: {type: [string, "null"], description: "A UMS pupil's ID on their card (shared 0.2.50)"}
+        displayName: {type: string, description: "Staff only. For a UMS class, the name from UMS, read for this answer and never stored"}
         lastLogin: {type: [string, "null"], format: date-time}
         locked: {type: boolean}
         groups: {type: array, items: {type: string}, description: "Every (not archived) group this pupil is in"}

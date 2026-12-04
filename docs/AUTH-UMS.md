@@ -83,6 +83,53 @@ If someone signed in with UMS before the school was linked, Kerf made a new, emp
 empty school and takes the group over (it refuses if that school has any classes, files, lasers or staff). People signed in to it
 are signed out and land in the right school when they sign in again.
 
+## Classes come from UMS (shared 0.2.50)
+
+In a school linked to UMS, Kerf keeps no class list or roster of its own (`server/kerf_server/services_umsclasses.py`):
+
+- **Teachers** see the UMS classes they teach (`GET /v1/me/classes`, asked with their own context token). A school admin also sees every
+  UMS class Kerf has met in the school. A class's pupils come from `GET /v1/classes/{id}/members` each time (cached a minute per sign-in).
+  UMS sends names and emails there: emails are dropped in `ums.py`; names go to staff screens for that answer only, never stored or logged.
+- **Pupils**' classes are the `pupil` class ids in their context token (kept on their `ums_sessions` row as ids).
+- **What Kerf still owns** per class is a `classes` row with `source = "ums"` and `source_id` = the UMS class id: its Kerf code (which
+  activities point at), approval, laser group and archived. The row is made the first time Kerf sees the class; its label follows the UMS
+  name. A class Kerf has not seen yet counts as "needs approval".
+- **Making things**: teachers add pupils from Kerf as UMS PIN pupils (`POST /v1/classes/{id}/pupils`, a name each) and print cards with
+  the PIN; new PINs use `POST /v1/persons/{id}/pin`. UMS has no endpoint yet for a teacher to make a class, rename it, or remove a pupil
+  from it, so those are done in DINO (or with the UMS admin tools) for now, and Kerf says so.
+- **Pupil cards from UMS** carry the UMS school code, the pupil ID and a PIN (no group code). On the sign-in page the pupil picks
+  *Sign in with Pupil Card*, then *My card has no group code*, which starts `/auth/ums/start?pupil=pin` (Keycloak's pupil card form).
+- Import from DINO and Sync with DINO are gone.
+
+### Linking the old groups: `kerf-admin ums-classes`
+
+Kerf's groups from before the link keep their activities, hand-ins and feedback. Link each to its UMS class so those stay with the class.
+Run it after `ums-migrate --link` (people first, so the pupils' work is already under their UMS ids).
+
+1. On the UMS server, export the group's classes (ids, codes and class names only, no people):
+
+   ```sh
+   cd /opt/dino-ums/deploy
+   docker compose exec -T postgres psql -q -U postgres -d ums -v ON_ERROR_STOP=1 > ~/ums-classes.csv <<'SQL'
+   copy (select c.id::text as class_id, c.code, c.name, c.group_id::text as group_id
+           from class c where c.group_id = '<group id>' and c.status = 'active') to stdout with csv header;
+   SQL
+   ```
+
+2. Copy it to the Kerf server and dry-run:
+
+   ```sh
+   docker compose -f docker-compose.cloudflare.yml exec -T kerf kerf-admin ums-classes --school <school> --map - < ums-classes.csv
+   ```
+
+   It matches a group imported from DINO by its DINO class id (UMS kept DINO's group ids as class codes), then a group whose code is a UMS
+   class code, then one whose note is exactly one UMS class's code or name. It lists what it would link, how many activities each keeps,
+   and anything not matched or in conflict. Link the rest by hand with `--pair <kerf code>=<UMS class id>` (repeatable).
+
+3. Run the same with `--apply`. Each linked group keeps its code, activities, approval and laser settings; its old member list goes (UMS
+   has the roster), waiting join requests are declined, and an `audit_events` row (`ums_class_linked`) records what it was. Running it
+   again only does what is left. A group nobody links stays one of Kerf's own groups, as before.
+
 ## Removing DINO sign-in (after UMS is tested)
 
 Set `KERF_DINO_SIGNIN=false`, check, then delete `sso.py`'s DINO parts, the `dino` sign-in method and its Editor code (`sso.ts`) in a

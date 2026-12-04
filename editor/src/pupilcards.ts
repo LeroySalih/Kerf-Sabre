@@ -4,8 +4,10 @@
 // tests/pupilcards.test.ts.
 
 export interface PupilLine { id?: string; name?: string }
-export interface Card { pupilId: string; password: string; displayName?: string | null }
-export interface CardSheet { schoolName: string; schoolCode: string; groupCode: string; groupLabel?: string | null; signInUrl: string; cards: Card[] }
+/** `pupilCode`: a UMS pupil's ID on the card (their `pupilId` is a UMS person id, which nobody types). */
+export interface Card { pupilId: string; pupilCode?: string | null; password: string; displayName?: string | null }
+/** `groupCode` null: a card from the school account (UMS): school code, pupil ID and PIN, no group code. */
+export interface CardSheet { schoolName: string; schoolCode: string; groupCode: string | null; groupLabel?: string | null; signInUrl: string; cards: Card[] }
 
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 
@@ -35,16 +37,15 @@ const esc = (s: string): string => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;",
 export function cardsHtml(sheet: CardSheet): string {
   const card = (c: Card) => `<article class="card">
 <header><span class="logo" aria-hidden="true">K</span><span class="brand">Kerf</span><span class="school">${esc(sheet.schoolName)}</span></header>
-<h2>${esc(c.displayName || `Pupil ${c.pupilId}`)}</h2>
+<h2>${esc(c.displayName || `Pupil ${c.pupilCode ?? c.pupilId}`)}</h2>
 <dl>
 <dt>School code</dt><dd class="mono">${esc(sheet.schoolCode)}</dd>
-<dt>Group code</dt><dd class="mono">${esc(sheet.groupCode)}</dd>
-<dt>Pupil ID</dt><dd class="mono">${esc(c.pupilId)}</dd>
-<dt>Password</dt><dd class="mono pw">${esc(c.password)}</dd>
+${sheet.groupCode == null ? "" : `<dt>Group code</dt><dd class="mono">${esc(sheet.groupCode)}</dd>\n`}<dt>Pupil ID</dt><dd class="mono">${esc(c.pupilCode ?? c.pupilId)}</dd>
+<dt>${sheet.groupCode == null ? "PIN" : "Password"}</dt><dd class="mono pw">${esc(c.password)}</dd>
 </dl>
-<p class="how">Go to <b>${esc(sheet.signInUrl)}</b>, choose <b>I'm a pupil</b> and type these in. Keep this card safe.</p>
+<p class="how">Go to <b>${esc(sheet.signInUrl)}</b>, choose <b>I'm a pupil</b>${sheet.groupCode == null ? ", then <b>Sign in with Pupil Card</b> and <b>My card has no group code</b>," : ""} and type these in. Keep this card safe.</p>
 </article>`;
-  return `<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><title>Pupil Cards: ${esc(sheet.groupCode)}</title><style>
+  return `<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><title>Pupil Cards: ${esc(sheet.groupLabel ?? sheet.groupCode ?? "")}</title><style>
 @page { size: A4; margin: 10mm; }
 * { box-sizing: border-box; }
 body { margin: 0; font-family: "Atkinson Hyperlegible", "Segoe UI", Arial, sans-serif; color: #18181b; }
@@ -65,7 +66,7 @@ dd { margin: 0; font-weight: 700; }
 .how { margin: auto 0 0; font-size: 8.5pt; color: #3f3f46; }
 @media print { .bar { display: none; } }
 </style></head><body>
-<div class="bar"><b>${sheet.cards.length} Pupil Card${sheet.cards.length === 1 ? "" : "s"} for ${esc(sheet.groupCode)}${sheet.groupLabel ? ` (${esc(sheet.groupLabel)})` : ""}</b>
+<div class="bar"><b>${sheet.cards.length} Pupil Card${sheet.cards.length === 1 ? "" : "s"} for ${esc(sheet.groupCode ?? sheet.groupLabel ?? "")}${sheet.groupLabel && sheet.groupCode ? ` (${esc(sheet.groupLabel)})` : ""}</b>
 <span>These passwords are shown only now. Print the cards before closing this page.</span><button type="button" onclick="window.print()">Print</button></div>
 <main class="sheet">${sheet.cards.map(card).join("\n")}</main>
 </body></html>`;

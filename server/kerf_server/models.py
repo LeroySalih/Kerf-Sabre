@@ -217,7 +217,12 @@ class Counter(Base):
 
 
 class SchoolClass(Base):
-    """A class that pupils log in through. The label is a note for teachers (never a pupil name)."""
+    """A class that pupils log in through. The label is a note for teachers (never a pupil name).
+
+    In a school linked to UMS (`School.ums_group_id`), classes and their pupils live in UMS, and a row here only links a UMS class
+    (`source="ums"`, `source_id` = the UMS class id) to Kerf's own settings for it (approval, laser group, archived) and to its
+    activities, which point at `code`. Its label is the UMS class name, refreshed whenever Kerf reads it. Nobody is a member of
+    such a row in `group_members`: the roster is read from UMS each time (docs/AUTH-UMS.md, "Classes come from UMS")."""
 
     __tablename__ = "classes"
     code: Mapped[str] = mapped_column(String(32), primary_key=True)
@@ -233,7 +238,7 @@ class SchoolClass(Base):
     #: An archived group keeps its pupils, activities and files but is hidden, cannot be signed in through and does not count
     #: towards a free school's group limit.
     archived: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
-    #: Where the group came from: manual, csv, dino, google, microsoft (NULL = manual), and the provider's own group id.
+    #: Where the group came from: manual, csv, dino (before UMS), ums, google, microsoft (NULL = manual), and the provider's own group id.
     source: Mapped[str | None] = mapped_column(String(16), nullable=True)
     source_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
     #: One of the school's laser groups, picked by a school admin while its terms limit how many groups may send to the laser.
@@ -393,6 +398,8 @@ class UmsSession(Base):
     school_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
     sid: Mapped[str | None] = mapped_column(String(64), nullable=True)
     ent: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    #: The UMS class ids in the current context token: {"teacher": [ids] or "*", "pupil": [ids]}. Ids only.
+    classes: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     context_exp: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

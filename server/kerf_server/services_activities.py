@@ -22,7 +22,13 @@ OUTCOMES = ("comment", "revise", "complete")
 
 def owned_class(s: Session, who, code: str) -> SchoolClass:
     """The class, if this teacher looks after it (or it is a shared class). 404 otherwise, so other classes stay invisible."""
+    from .services_umsclasses import is_ums_class, teaches
+
     c = s.get(SchoolClass, code.strip().upper())
+    if is_ums_class(c):  # a UMS class: its teachers (from the context token) and the school's admins
+        if not teaches(s, who, c):  # type: ignore[arg-type]
+            raise ApiError(404, "not_found", "There is no such class.")
+        return c  # type: ignore[return-value]
     if c is None or c.school_id != who.school or (c.teacher_id is not None and c.teacher_id != who.id and not who.is_admin):
         raise ApiError(404, "not_found", "There is no such class.")
     return c
@@ -42,9 +48,14 @@ def pupil_groups(s: Session, pupil_id: str) -> list[str]:
     return groups_of(s, pupil_id)
 
 
-def _member(s: Session, code: str, pupil_id: str) -> bool:
+def _member(s: Session, code: str, pupil_id: str, who=None, rosters=None) -> bool:
+    """Is the pupil in this class? A UMS class asks UMS for its roster as the teacher (`rosters`)."""
     from .services_classes import in_group
+    from .services_umsclasses import in_class, is_ums_class
 
+    c = s.get(SchoolClass, code.strip().upper())
+    if is_ums_class(c):
+        return in_class(s, rosters, who, c, pupil_id)  # type: ignore[arg-type]
     return s.get(Pupil, pupil_id) is not None and in_group(s, code, pupil_id)
 
 
@@ -184,14 +195,21 @@ def list_activities(s: Session, who, code: str) -> list[dict[str, Any]]:
     return [{**activity_doc(a), "counts": {st: counts.get((a.id, st), 0) for st in STATUSES if st != "todo"}} for a in acts]
 
 
-def progress(s: Session, who, code: str) -> dict[str, Any]:
-    """Every pupil against every activity, for the teacher's overview."""
+def progress(s: Session, who, code: str, rosters=None) -> dict[str, Any]:
+    """Every pupil against every activity, for the teacher's overview. A UMS class's pupils (and their names, for this answer
+    only) come from UMS."""
     cls = owned_class(s, who, code)
     acts = list(s.scalars(select(Activity).where(Activity.class_code == cls.code, Activity.archived.is_(False)).order_by(Activity.position, Activity.created_at)))
     from .services_classes import member_ids
+    from .services_umsclasses import is_ums_class, need
 
-    pupils = member_ids(s, cls.code)
-    named = people.names(s, cls.school_id, pupils)
+    if is_ums_class(cls):
+        members = [m for m in need(rosters).members(who, cls.source_id)["members"] if m.get("role") == "pupil"]  # type: ignore[arg-type]
+        pupils = sorted(m["person_id"] for m in members)
+        named = {m["person_id"]: m["name"] for m in members if m.get("name")}
+    else:
+        pupils = member_ids(s, cls.code)
+        named = people.names(s, cls.school_id, pupils)
     work = {(w.pupil_id, w.activity_id): w for w in s.scalars(select(ActivityWork).where(ActivityWork.activity_id.in_([a.id for a in acts]))) } if acts else {}
     fb: dict[tuple[str, str], int] = {}
     if acts:
@@ -204,19 +222,19 @@ def progress(s: Session, who, code: str) -> dict[str, Any]:
     }
 
 
-def pupil_work(s: Session, who, code: str, activity_id: str, pupil_id: str) -> dict[str, Any]:
+def pupil_work(s: Session, who, code: str, activity_id: str, pupil_id: str, rosters=None) -> dict[str, Any]:
     cls = owned_class(s, who, code)
     a = class_activity(s, cls.code, activity_id)
-    if not _member(s, cls.code, pupil_id):
+    if not _member(s, cls.code, pupil_id, who, rosters):
         raise ApiError(404, "not_found", "That pupil is not in this class.")
     jobs = list(s.scalars(select(Job).where(Job.pupil_id == pupil_id, Job.activity_id == a.id).order_by(Job.created_at.desc())))
     return {**work_doc(s, pupil_id, a), "files": [{"id": j.id, "status": j.status, "createdAt": iso(j.created_at), "presetId": j.preset_id} for j in jobs]}
 
 
-def add_feedback(s: Session, who, code: str, activity_id: str, pupil_id: str, body: dict[str, Any]) -> Feedback:
+def add_feedback(s: Session, who, code: str, activity_id: str, pupil_id: str, body: dict[str, Any], rosters=None) -> Feedback:
     cls = owned_class(s, who, code)
     a = class_activity(s, cls.code, activity_id)
-    if not _member(s, cls.code, pupil_id):
+    if not _member(s, cls.code, pupil_id, who, rosters):
         raise ApiError(404, "not_found", "That pupil is not in this class.")
     text = str(body.get("text") or "").strip()
     outcome = body.get("outcome", "comment")
@@ -237,9 +255,9 @@ def add_feedback(s: Session, who, code: str, activity_id: str, pupil_id: str, bo
     return f
 
 
-def pupil_jobs(s: Session, who, code: str, pupil_id: str) -> list[Job]:
+def pupil_jobs(s: Session, who, code: str, pupil_id: str, rosters=None) -> list[Job]:
     cls = owned_class(s, who, code)
-    if not _member(s, cls.code, pupil_id):
+    if not _member(s, cls.code, pupil_id, who, rosters):
         raise ApiError(404, "not_found", "That pupil is not in this class.")
     return list(s.scalars(select(Job).where(Job.pupil_id == pupil_id).order_by(Job.created_at.desc())))
 

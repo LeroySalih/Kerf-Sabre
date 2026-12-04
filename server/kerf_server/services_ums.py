@@ -17,8 +17,8 @@ from .db import Database, as_utc, utcnow
 from .errors import ApiError
 from .models import School, Token, UmsSession
 from .security import Principal, hash_token
-from .ums import (LOGIN_MINUTES, RENEW_BEFORE_S, TICKET_SECONDS, Ums, UmsError, Unreachable, deadline, new_session_token,
-                  pkce_challenge, role_from_caps, sha, utc)
+from .ums import (LOGIN_MINUTES, RENEW_BEFORE_S, TICKET_SECONDS, Ums, UmsError, Unreachable, classes_from_caps, deadline,
+                  new_session_token, pkce_challenge, role_from_caps, sha, utc)
 
 log = logging.getLogger("kerf.ums")
 audit = logging.getLogger("kerf.audit")
@@ -36,7 +36,7 @@ class SignInProblem(Exception):
 
 # --- 1. start ----------------------------------------------------------------------------------------------------------------------------
 
-def start(db: Database, ums: Ums, app: str) -> tuple[str, str]:
+def start(db: Database, ums: Ums, app: str, pupil_pin: bool = False) -> tuple[str, str]:
     """Returns (the Keycloak address to send the browser to, the login's id for the browser-binding cookie)."""
     app = app if app in APPS else "editor"
     state, verifier = secrets.token_urlsafe(24), secrets.token_urlsafe(48)
@@ -45,7 +45,7 @@ def start(db: Database, ums: Ums, app: str) -> tuple[str, str]:
         _sweep(s)
         s.add(UmsSession(id=login_id, stage="login", app=app, state_hash=sha(state), verifier_enc=ums.seal(verifier),
                          expires_at=deadline(minutes=LOGIN_MINUTES)))
-    return ums.authorize_url(state, pkce_challenge(verifier)), login_id
+    return ums.authorize_url(state, pkce_challenge(verifier), pupil_pin), login_id
 
 
 def _sweep(s) -> None:
@@ -159,6 +159,7 @@ def choose(db: Database, ums: Ums, cfg: Settings, login_id: str, group_id: str, 
         row.group_id, row.person_id, row.role, row.school_id = group_id, claims["sub"], role, school.id
         row.sid = str(claims.get("sid") or "")[:64] or None
         row.ent = str(claims.get("ent") or "")[:40] or None
+        row.classes = classes_from_caps(claims.get("caps"))
         row.context_enc, row.context_exp = ums.seal(ctx), utc(float(claims["exp"]))
     audit.info("ums_sign_in person=%s school=%s role=%s", claims["sub"], school.id, role)
     return {"ticket": ticket, "app": app}
@@ -262,7 +263,7 @@ def principal(db: Database, ums: Ums, cfg: Settings, token: str) -> Principal:
         if tok is None or row is None or (tok.expires_at is not None and as_utc(tok.expires_at) <= utcnow()):  # type: ignore[operator]
             raise ApiError(401, "unauthorized", GONE)
         sid, exp = row.id, as_utc(row.context_exp)
-        current = Principal(row.role, row.person_id, row.school_id, site_admin=row.person_id in cfg.site_admins)
+        current = Principal(row.role, row.person_id, row.school_id, site_admin=row.person_id in cfg.site_admins, session=row.id)
     if exp is not None and (exp - datetime.now(timezone.utc)).total_seconds() > RENEW_BEFORE_S:
         return current
     with ums.lock_for(sid):
@@ -276,7 +277,7 @@ def _renew(db: Database, ums: Ums, cfg: Settings, sid: str, current: Principal) 
             raise ApiError(401, "unauthorized", GONE)
         exp = as_utc(row.context_exp)
         if exp is not None and (exp - datetime.now(timezone.utc)).total_seconds() > RENEW_BEFORE_S:
-            return Principal(row.role, row.person_id, row.school_id, site_admin=row.person_id in cfg.site_admins)  # another request renewed it
+            return Principal(row.role, row.person_id, row.school_id, site_admin=row.person_id in cfg.site_admins, session=row.id)  # another request renewed it
         refresh, group_id, old_ent = ums.unseal(row.refresh_enc), row.group_id, row.ent
     still_good = exp is not None and exp > datetime.now(timezone.utc)
     if not refresh:
@@ -311,6 +312,7 @@ def _renew(db: Database, ums: Ums, cfg: Settings, sid: str, current: Principal) 
         row.refresh_enc = ums.seal(tokens.get("refresh_token") or refresh)
         row.context_enc, row.context_exp, row.role = ums.seal(ctx), utc(float(claims["exp"])), role
         row.ent = str(claims.get("ent") or "")[:40] or None
+        row.classes = classes_from_caps(claims.get("caps"))
         tok = s.scalar(select(Token).where(Token.token_hash == row.token_hash))
         if tok is not None and tok.role != role:
             tok.role = role
@@ -319,7 +321,7 @@ def _renew(db: Database, ums: Ums, cfg: Settings, sid: str, current: Principal) 
 
             if is_archived(s, row.person_id):
                 raise ApiError(403, "archived", "Your Kerf account has been archived. Ask your teacher.")
-        return Principal(role, row.person_id, row.school_id, site_admin=row.person_id in cfg.site_admins)
+        return Principal(role, row.person_id, row.school_id, site_admin=row.person_id in cfg.site_admins, session=row.id)
 
 
 def logout(db: Database, ums: Ums | None, token: str) -> None:

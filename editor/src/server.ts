@@ -111,17 +111,13 @@ export async function logout(s: Session, f: Fetch = fetch): Promise<void> {
   try { await f(`${s.baseUrl}/api/v1/auth/logout`, { method: "POST", headers: { Authorization: `Bearer ${s.token}` } }); } catch { /* offline: it will expire */ }
 }
 
-export interface ClassInfo { code: string; label: string | null; pupilCount: number; teacherId?: string | null; /** The teacher's name, when Kerf has one (shared 0.2.47). */ teacherName?: string | null; requireApproval?: boolean; joinCode?: string | null; archived?: boolean; source?: string; /** A laser group (picked by a school admin while the plan limits them). */ laser?: boolean; /** Pupils waiting to join (shared 0.2.47). */ joinRequests?: number }
-export interface ClassPupil { pupilId: string; displayName?: string; lastLogin: string | null; locked: boolean }
-export interface AddedPupils { /** New pupils and their two-word passwords (shown only now; `pin` is the same, for older code). */ created: { pupilId: string; pin: string; password?: string; displayName?: string }[]; /** Already in another group of the school: added to this one too, PIN unchanged. */ added?: string[]; /** Archived pupils brought back (files and PIN kept). */ restored?: string[]; existing: string[]; conflicts: string[] }
+/** A class. In a school linked to UMS its `source` is "ums": its name and pupils come from the school account, `pupilCount` is null and it has no join code. */
+export interface ClassInfo { code: string; label: string | null; pupilCount: number | null; teacherId?: string | null; /** The teacher's name, when Kerf has one (shared 0.2.47). */ teacherName?: string | null; requireApproval?: boolean; joinCode?: string | null; archived?: boolean; source?: string; /** A laser group (picked by a school admin while the plan limits them). */ laser?: boolean; /** Pupils waiting to join (shared 0.2.47). */ joinRequests?: number }
+export interface ClassPupil { pupilId: string; /** A UMS pupil's ID on their card (`pupilId` is their UMS person id). */ pupilCode?: string | null; displayName?: string; lastLogin: string | null; locked: boolean }
+export interface AddedPupils { /** New pupils and their two-word passwords (shown only now; `pin` is the same, for older code). */ created: { pupilId: string; pin: string; password?: string; displayName?: string; /** UMS pupils: the ID and school code on their card. */ pupilCode?: string | null; schoolCode?: string | null }[]; /** Already in another group of the school: added to this one too, PIN unchanged. */ added?: string[]; /** Archived pupils brought back (files and PIN kept). */ restored?: string[]; existing: string[]; conflicts: string[] }
 export interface GroupInfo { id: string; name: string; subject: string | null; yearGroup: string | null; pupils: string[] }
 /** The teacher's classes with their pupil IDs (from DINO when signed in with DINO). */
 export const listGroups = (s: Session, f?: Fetch) => request<GroupInfo[]>(s, "GET", "/groups", undefined, f);
-/** A DINO class the teacher teaches, and the Kerf group it was imported as (shared 0.2.47). */
-export interface DinoClass { id: string; name: string; subject: string | null; yearGroup: string | null; pupilCount: number; importedAs: string | null; archived?: boolean }
-export const listDinoClasses = (s: Session, f?: Fetch) => request<DinoClass[]>(s, "GET", "/dino/classes", undefined, f);
-export const importDinoClasses = (s: Session, ids: string[], f?: Fetch) => request<{ dinoId: string; code: string; name: string; already: boolean; pupils?: number; conflicts?: string[] }[]>(s, "POST", "/dino/classes/import", { ids }, f);
-export const syncDinoClass = (s: Session, code: string, apply: boolean, f?: Fetch) => request<{ code: string; name: string; add: string[]; remove: string[]; applied: boolean; conflicts?: string[] }>(s, "POST", `/classes/${encodeURIComponent(code)}/dino-sync`, { apply }, f);
 export const listClasses = (s: Session, f?: Fetch, archived = false) => request<ClassInfo[]>(s, "GET", archived ? "/classes?archived=true" : "/classes", undefined, f);
 /** A blank code: Kerf makes one. */
 export const createClass = (s: Session, code: string, label: string, requireApproval = true, f?: Fetch) => request<ClassInfo>(s, "POST", "/classes", { ...(code ? { code } : {}), label, requireApproval }, f);
@@ -131,7 +127,7 @@ export const addPupils = (s: Session, code: string, pupilIds: string[], f?: Fetc
 /** Add pupils by ID and/or name; `generate` more with IDs Kerf makes (shared 0.2.47). */
 export const addPupilsDetailed = (s: Session, code: string, body: { pupils?: { id?: string; name?: string }[]; generate?: number }, f?: Fetch) => request<AddedPupils>(s, "POST", `/classes/${encodeURIComponent(code)}/pupils`, body, f);
 /** New two-word passwords for a group's pupils (all, or these), for Pupil Cards. Old passwords stop working. */
-export const newPasswords = (s: Session, code: string, pupilIds?: string[], f?: Fetch) => request<{ pupilId: string; password: string; displayName?: string }[]>(s, "POST", `/classes/${encodeURIComponent(code)}/passwords`, pupilIds ? { pupilIds } : {}, f);
+export const newPasswords = (s: Session, code: string, pupilIds?: string[], f?: Fetch) => request<{ pupilId: string; password: string; displayName?: string; pupilCode?: string | null; schoolCode?: string | null }[]>(s, "POST", `/classes/${encodeURIComponent(code)}/passwords`, pupilIds ? { pupilIds } : {}, f);
 /** A pupil's display name (empty clears it): staff and their own card only. */
 export const setPupilName = (s: Session, code: string, pupilId: string, displayName: string, f?: Fetch) => request<{ pupilId: string; displayName: string | null }>(s, "PUT", `/classes/${encodeURIComponent(code)}/pupils/${encodeURIComponent(pupilId)}`, { displayName }, f);
 export interface ArchivedPupil { pupilId: string; displayName?: string; archivedAt: string; lastGroup: string }

@@ -87,14 +87,23 @@ def ensure_members(s: Session) -> None:
 
 
 def groups_of(s: Session, pupil_id: str, active_only: bool = True) -> list[str]:
-    """The codes of the groups this pupil is in (archived groups left out unless asked for)."""
+    """The codes of the groups this pupil is in (archived groups left out unless asked for): Kerf's own groups, and the UMS
+    classes in the pupil's UMS sign-in that Kerf has a row for (`services_umsclasses`)."""
+    from .services_umsclasses import pupil_rows
+
     q = select(GroupMember.class_code).join(SchoolClass, SchoolClass.code == GroupMember.class_code).where(GroupMember.pupil_id == pupil_id)
     if active_only:
         q = q.where(SchoolClass.archived.is_not(True))
-    return list(s.scalars(q.order_by(GroupMember.class_code)))
+    codes = set(s.scalars(q)) | {c.code for c in pupil_rows(s, pupil_id, active_only)}
+    return sorted(codes)
 
 
 def in_group(s: Session, code: str, pupil_id: str) -> bool:
+    from .services_umsclasses import is_ums_class, pupil_class_ids
+
+    c = s.get(SchoolClass, norm_code(code))
+    if is_ums_class(c):
+        return c.source_id in pupil_class_ids(s, pupil_id)  # type: ignore[union-attr]
     return s.get(GroupMember, (norm_code(code), pupil_id)) is not None
 
 
@@ -127,7 +136,13 @@ def groups_by_pupil(s: Session, school: str | None, pupil_ids) -> dict[str, list
     ids = list({p for p in pupil_ids if p})
     if not ids:
         return {}
+    from .services_umsclasses import pupil_rows
+
     out: dict[str, list[dict]] = {}
+    for pid in ids:  # UMS classes, from each pupil's own UMS sign-in
+        for c in pupil_rows(s, pid):
+            if c.school_id == school:
+                out.setdefault(pid, []).append({"code": c.code, "label": c.label})
     q = (select(GroupMember.pupil_id, SchoolClass.code, SchoolClass.label).join(SchoolClass, SchoolClass.code == GroupMember.class_code)
          .where(GroupMember.pupil_id.in_(ids), SchoolClass.school_id == school, SchoolClass.archived.is_not(True)).order_by(SchoolClass.code))
     for pid, code, label in s.execute(q):
@@ -145,26 +160,34 @@ def pupil_school(s: Session, row: Pupil) -> str | None:
 def needs_approval(s: Session, pupil_id: str) -> bool:
     """Do this pupil's files wait for a teacher? Yes unless every group they are in lets them go straight to the queue.
     A pupil with no group (a token made by an administrator) always needs approval."""
+    from .services_umsclasses import unseen_class
+
     codes = groups_of(s, pupil_id)
-    if not codes:
+    if not codes or unseen_class(s, pupil_id):  # a UMS class Kerf has no settings for yet counts as "needs approval"
         return True
     return any(s.get(SchoolClass, c).require_approval is not False for c in codes)  # type: ignore[union-attr]
 
 
-DINO_ONLY = "This group comes from DINO: its pupils and name follow the DINO class. Use Sync with DINO (archiving it is still up to you)."
+DINO_ONLY = ("This group was imported from DINO. Its pupils now come from your school account (UMS): ask your Kerf admin to link it "
+             "to its UMS class (kerf-admin ums-classes). Archiving it is still up to you.")
 
 
-def not_from_dino(c: SchoolClass) -> None:
-    """Refuse a change Kerf does not own for a group imported from DINO (pupils, names, passwords, note, join code); only
-    Sync with DINO changes its pupils. Archiving and the Kerf settings (approval, laser group) are still allowed."""
+def not_external(c: SchoolClass) -> None:
+    """Refuse a change Kerf does not own (pupils, names, passwords, note, join code) for a class that lives in UMS, or a group
+    imported from DINO before UMS (waiting to be linked to its UMS class). Archiving and Kerf's own settings (approval, laser
+    group) are still allowed."""
+    from .services_umsclasses import UMS_OWNS
+
+    if c.source == "ums":
+        raise ApiError(409, "ums_class", UMS_OWNS)
     if c.source == "dino":
         raise ApiError(409, "dino_group", DINO_ONLY)
 
 
 def join_code_of(c: SchoolClass) -> str | None:
-    """The code pupils type to sign in with a Pupil Card or ask to join. None for a group imported from DINO: its pupils come
-    from DINO (Sync with DINO) and sign in with DINO, so nobody joins it by code."""
-    if c.source == "dino":
+    """The code pupils type to sign in with a Pupil Card or ask to join. None for a UMS class or a group imported from DINO:
+    their pupils come from the school account, so nobody joins them by code."""
+    if c.source in ("dino", "ums"):
         return None
     return c.join_code or c.code
 
@@ -210,7 +233,7 @@ def update_class(s: Session, code: str, teacher_id: str | None, label: str | Non
                  join_code: str | None = None, archived: bool | None = None) -> SchoolClass:
     c = get_class(s, code, teacher_id, school)
     if join_code is not None or label is not None:
-        not_from_dino(c)
+        not_external(c)
     if label is not None:
         c.label = label.strip()[:128] or None
     if require_approval is not None:
@@ -262,7 +285,7 @@ def get_class(s: Session, code: str, teacher_id: str | None = None, school: str 
 
 
 def add_pupils(s: Session, code: str, pupil_ids: list[str] | None = None, teacher_id: str | None = None, school: str | None = None,
-               entries: list[dict] | None = None, generate: int = 0, from_dino: bool = False) -> dict[str, list]:
+               entries: list[dict] | None = None, generate: int = 0) -> dict[str, list]:
     """Add pupils to a group. `pupil_ids`: IDs as before; `entries`: `[{id?, name?}]` (no id: Kerf makes one; a name is the
     teacher's display name, printed on Pupil Cards and shown to staff only); `generate`: that many new pupils with IDs Kerf makes.
     New pupils get a two-word password (returned here as `password` and, for older clients, `pin`: the only time it is ever
@@ -270,8 +293,7 @@ def add_pupils(s: Session, code: str, pupil_ids: list[str] | None = None, teache
     from .services_schools import check_limit
 
     cls = get_class(s, code, teacher_id, school)
-    if not from_dino:
-        not_from_dino(cls)
+    not_external(cls)
     wanted: list[tuple[str | None, str | None]] = [(str(raw).strip(), None) for raw in (pupil_ids or [])]
     for e in entries or []:
         if not isinstance(e, dict):
@@ -331,7 +353,7 @@ def new_group_passwords(s: Session, code: str, teacher_id: str | None = None, sc
     """New passwords for a group's pupils (all, or those listed), for printing Pupil Cards. Their old passwords stop working and
     they are signed out. Returned once, never again."""
     cls = get_class(s, code, teacher_id, school)
-    not_from_dino(cls)
+    not_external(cls)
     ids = member_ids(s, cls.code)
     if pupil_ids is not None:
         want = {str(p) for p in pupil_ids}
@@ -352,7 +374,7 @@ def new_group_passwords(s: Session, code: str, teacher_id: str | None = None, sc
 def set_display_name(s: Session, code: str, pupil_id: str, name: object, teacher_id: str | None = None, school: str | None = None) -> str | None:
     """A teacher types (or clears) a pupil's display name: shown to staff and printed on the pupil's card, never logged."""
     cls = get_class(s, code, teacher_id, school)
-    not_from_dino(cls)
+    not_external(cls)
     if not in_group(s, cls.code, pupil_id):
         raise ApiError(404, "not_found", "That pupil is not in this class.")
     clean = people.clean_name(name)
@@ -386,12 +408,11 @@ def reset_pin(s: Session, pupil_id: str, teacher_id: str | None = None, school: 
     return pin
 
 
-def remove_pupil(s: Session, code: str, pupil_id: str, teacher_id: str | None = None, school: str | None = None, from_dino: bool = False) -> None:
+def remove_pupil(s: Session, code: str, pupil_id: str, teacher_id: str | None = None, school: str | None = None) -> None:
     """Takes the pupil out of this group. Out of their last group they are **archived** (soft-deleted): signed out, cannot
     sign in, files, work and name kept. Only `delete_pupil_forever` (a school admin, logged) removes them for good."""
     cls = get_class(s, code, teacher_id, school)
-    if not from_dino:
-        not_from_dino(cls)
+    not_external(cls)
     m = s.get(GroupMember, (cls.code, pupil_id))
     row = s.get(Pupil, pupil_id)
     if m is None or row is None:

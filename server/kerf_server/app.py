@@ -77,6 +77,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     from .ums import Ums
 
     app.state.ums = Ums(settings) if settings.ums_enabled else None
+    from .services_umsclasses import Rosters
+
+    app.state.rosters = Rosters(db, app.state.ums) if app.state.ums is not None else None  # classes and rosters from UMS
     app.state.download_links = {}  # Cutter download links: random link -> expiry (in memory: a restart just means making a new one)
     app.state.hub = Hub(settings.data_dir / "logs", settings.log_max_bytes, settings.log_backups)
     errors.install(app)

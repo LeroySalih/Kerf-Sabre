@@ -70,6 +70,11 @@ def main(argv: list[str] | None = None) -> int:
     um.add_argument("--link", action="append", default=[], metavar="SCHOOL=GROUP", help="link a Kerf school to its UMS group id (repeatable)")
     um.add_argument("--group", help="only use map rows of this UMS group id")
     um.add_argument("--apply", action="store_true", help="make the changes (without it nothing is changed)")
+    uc_ = sub.add_parser("ums-classes", help="link a UMS school's old Kerf groups to their UMS classes (dry run unless --apply; re-runnable)")
+    uc_.add_argument("--school", required=True, help="the Kerf school (already linked to its UMS group with ums-migrate --link)")
+    uc_.add_argument("--map", required=True, help="CSV from the UMS server: class_id,code,name,group_id ('-' = stdin)")
+    uc_.add_argument("--pair", action="append", default=[], metavar="CODE=UMS_CLASS_ID", help="link this Kerf group to this UMS class (repeatable)")
+    uc_.add_argument("--apply", action="store_true", help="make the changes (without it nothing is changed)")
     args = ap.parse_args(argv)
 
     db, cfg = _db()
@@ -150,6 +155,17 @@ def main(argv: list[str] | None = None) -> int:
         with (sys.stdin if args.map == "-" else open(args.map, newline="")) as f:
             m = um_.read_map(f, args.group)
         um_.run(db, m, links, apply=args.apply)
+    elif args.cmd == "ums-classes":
+        from . import ums_classes as ucl
+
+        pairs = []
+        for item in args.pair:
+            code, _, cid = item.partition("=")
+            if not code or not cid:
+                raise SystemExit("--pair is CODE=UMS_CLASS_ID, e.g. --pair 9B=0b7c...")
+            pairs.append((code, cid))
+        with (sys.stdin if args.map == "-" else open(args.map, newline="")) as f:
+            ucl.run(db, args.school, f, pairs, apply=args.apply)
     return 0
 
 

@@ -20,3 +20,15 @@ describe("Pupil Cards", () => {
     expect(html).not.toContain("<High>");
   });
 });
+
+describe("Pupil Cards from the school account (UMS)", () => {
+  it("show the school account's school code, the pupil ID and a PIN, and no group code", () => {
+    const html = cardsHtml({ schoolName: "Westfield", schoolCode: "wfh", groupCode: null, groupLabel: "8D Design", signInUrl: "https://kerf.example/sign-in",
+      cards: [{ pupilId: "p0000000-0000-0000-0000-000000000001", pupilCode: "zad1", password: "4821", displayName: "Zoe Adams" }] });
+    expect(html).not.toContain("Group code");
+    expect(html).toContain(">zad1<");
+    expect(html).not.toContain("p0000000-0000");
+    expect(html).toContain("<dt>PIN</dt>");
+    expect(html).toContain("My card has no group code");
+  });
+});

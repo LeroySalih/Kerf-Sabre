@@ -57,10 +57,11 @@ def _done(request: Request, out: dict[str, Any]):
 
 
 @router.get("/auth/ums/start")
-def start(request: Request, app: str = "editor"):
-    """Send the browser to Keycloak. A short-lived cookie ties the return to this browser."""
+def start(request: Request, app: str = "editor", pupil: str = ""):
+    """Send the browser to Keycloak. A short-lived cookie ties the return to this browser. `pupil=pin`: a pupil with a card from
+    their school account (school code, pupil ID, PIN) gets Keycloak's pupil card form."""
     ums = _ums(request)
-    url, login_id = su.start(request.app.state.db, ums, app)
+    url, login_id = su.start(request.app.state.db, ums, app, pupil == "pin")
     resp = RedirectResponse(url, status_code=302)
     cfg = request.app.state.settings
     resp.set_cookie(COOKIE, login_id, max_age=su.LOGIN_MINUTES * 60, path=COOKIE_PATH, httponly=True, samesite="lax",

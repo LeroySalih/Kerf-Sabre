@@ -15,7 +15,7 @@ import { mountQueue } from "../stationui";
 import { previewSvg } from "../stationlogic";
 import {
   addStaff, classActivities, classPupils, controlStation, disconnectStation, cutterCommand, cutterKinds, deleteMachine, getMachineDoc, listMachines, makeCutterPackage, putMachine, createClass, createSchool, mySchool, setAutoApprove, renameSchool, listPresets, createPreset, putPreset, describeDuration, listClasses, listQueue, listSchools, listStaff, listStations,
-  listJobsByStatus, pupilLabel, requeueJob, updateSchool, getSignIn, setSignIn, type SignInSettings, getDefaultTerms, setDefaultTerms, listStaffPeople, inviteStaff, removeStaffPerson, listDinoClasses, importDinoClasses, syncDinoClass, archivedPupils, deletePupilForever, getSchoolTerms, setSchoolTerms, myTerms, isPaid, hasActivities, deletePreset, STATUS_TEXT, removePupil, revokeStaff, updateClass,
+  listJobsByStatus, pupilLabel, requeueJob, updateSchool, getSignIn, setSignIn, type SignInSettings, getDefaultTerms, setDefaultTerms, listStaffPeople, inviteStaff, removeStaffPerson, archivedPupils, deletePupilForever, getSchoolTerms, setSchoolTerms, myTerms, isPaid, hasActivities, deletePreset, STATUS_TEXT, removePupil, revokeStaff, updateClass,
   type Activity, type CutterKind, type JobSummary, type Session, type StationInfo,
 } from "../server";
 
@@ -78,7 +78,7 @@ const overview: Page = {
       const cards = el("div", { class: "ad-cards" },
         card(waiting.length, "files waiting for approval", "queue", waiting.length > 0), card(queue.length, "in the queue or cutting", "queue"),
         card(`${online}/${stations.length}`, "stations online", "stations"), card(classes.length, "classes", "classes"),
-        card(classes.reduce((n, c) => n + c.pupilCount, 0), "pupils", "pupils"));
+        card(classes.some((c) => c.pupilCount == null) ? "–" : classes.reduce((n, c) => n + (c.pupilCount ?? 0), 0), "pupils", "pupils"));
       [...cards.children].forEach((c, i) => { const to = ["queue", "queue", "stations", "classes", "pupils"][i]!; c.addEventListener("click", () => ctx.go(to)); });
       host.replaceChildren(cards, ...(waiting.length ? [el("p", {}, btn(`Review ${plural(waiting.length, "file")}`, () => ctx.go("queue"), "on"))] : []));
     }, 5000);
@@ -106,7 +106,7 @@ const classes: Page = {
           ...(isPaid(s) ? [{ key: "approval", label: "Files from this class", type: "select" as const, value: "yes", options: APPROVAL.map((a) => ({ value: a.v, label: a.text })) }] : []),
         ], { ok: "Create" });
         if (v) await attempt(() => createClass(s, String(v.code ?? "").trim(), String(v.label ?? "").trim(), v.approval !== "no"), redraw);
-      })(), "on"), ...(s.sso ? [btn("Import from DINO…", () => void importFromDino(s, redraw))] : []),
+      })(), "on"),
       btn(showArchived ? "Show current classes" : "Show archived classes", () => { showArchived = !showArchived; redraw(); }));
       if (!list.length) return host.replaceChildren(bar, empty(showArchived ? "No archived classes." : "No classes yet. Create one, then add the pupils' IDs."));
       const head = ["Class", "Join code", "Note", "Teacher", "Pupils", ...(isPaid(s) ? ["Files from this class"] : []), ...(pickLaser ? ["Laser group"] : []), ""];
@@ -117,7 +117,8 @@ const classes: Page = {
         const laser = el("input", { type: "checkbox", "aria-label": `Laser group ${c.code}` }) as HTMLInputElement;
         laser.checked = !!c.laser;
         laser.addEventListener("change", () => void attempt(() => updateClass(s, c.code, { laser: laser.checked }), redraw));
-        const fromDino = c.source === "dino";
+        const fromDino = c.source === "dino"; // imported from DINO before UMS, waiting to be linked to its UMS class
+        const ums = c.source === "ums"; // name and pupils come from the school account
         const edit = btn("Edit…", () => void (async () => {
           const v = await openDialog(`Class ${c.code}`, [
             { key: "label", label: "Note", type: "text", value: c.label ?? "", hint: "e.g. Year 10 set 2 after moving up a year" },
@@ -126,19 +127,19 @@ const classes: Page = {
           ], { ok: "Save" });
           if (v) await attempt(() => updateClass(s, c.code, { label: String(v.label ?? "").trim(), ...(fromDino ? {} : { joinCode: String(v.joinCode ?? "").trim() || c.code }) }), redraw);
         })());
-        // the join code column: a DINO group is kept in step with DINO instead of being joined by code
-        const join = fromDino
-          ? (s.sso ? btn("Sync with DINO…", () => void syncWithDino(s, c.code, redraw)) : el("span", { class: "hint", title: "Sign in with DINO to sync it" }, "From DINO"))
+        // the join code column: classes from the school account are not joined by code
+        const join = ums ? el("span", { class: "hint", title: "Its pupils come from your school account" }, "School account")
+          : fromDino ? el("span", { class: "hint", title: "Imported from DINO: waiting to be linked to its class in your school account" }, "From DINO")
           : el("code", {}, c.joinCode ?? c.code);
         const archive = btn(c.archived ? "Bring back" : "Archive", () => {
           if (!c.archived && !confirm(`Archive ${c.code}? Its pupils can no longer sign in through it; their files and work are kept.`)) return;
           void attempt(() => updateClass(s, c.code, { archived: !c.archived }), redraw);
         });
-        return el("tr", {}, cell(el("b", {}, c.code)), cell(join), cell(c.label ?? ""), cell(c.teacherId ? el("span", { title: c.teacherId }, c.teacherName ?? c.teacherId) : "shared"), cell(String(c.pupilCount), ...(c.joinRequests ? [" ", el("span", { class: "st-dot wait", title: "Open Pupils… to let them in" }, waitingText(c.joinRequests))] : [])),
+        return el("tr", {}, cell(el("b", {}, c.code)), cell(join), cell(c.label ?? ""), cell(ums ? "" : c.teacherId ? el("span", { title: c.teacherId }, c.teacherName ?? c.teacherId) : "shared"), cell(c.pupilCount == null ? "" : String(c.pupilCount), ...(c.joinRequests ? [" ", el("span", { class: "st-dot wait", title: "Open Pupils… to let them in" }, waitingText(c.joinRequests))] : [])),
           ...(isPaid(s) ? [cell(sel)] : []), ...(pickLaser ? [cell(laser)] : []),
           actions(btn("Pupils…", () => openClasses(s, { openFile: lookAtFile }, c.code)),
             ...(hasActivities(s) ? [btn("Activities…", () => void openClassWork(s, c.code, { openFile: lookAtFile }, "activities")), btn("Progress…", () => void openClassWork(s, c.code, { openFile: lookAtFile }, "progress"))] : []),
-            ...(fromDino ? [] : [edit]), archive));
+            ...(fromDino || ums ? [] : [edit]), archive));
       })), ...(isPaid(s) ? [el("p", { class: "hint" }, "Changing the approval setting only affects files sent from now on. Files already waiting stay as they are.")] : []),
       ...(pickLaser ? [el("p", { class: "hint" }, `Your plan lets up to ${laserLimit} class${laserLimit === 1 ? "" : "es"} send files to the laser. Tick them under "Laser group".`)] : []));
     };
@@ -146,52 +147,10 @@ const classes: Page = {
   },
 };
 
-/** Tick the teacher's DINO classes to make Kerf groups of them (with their pupils' DINO IDs). */
-async function importFromDino(s: Session, done: () => void): Promise<void> {
-  let list;
-  try { list = await listDinoClasses(s); } catch (e) { await infoDialog("Couldn't get your DINO classes", [msg(e)]); return; }
-  if (!list.length) { await infoDialog("No DINO classes", ["DINO does not list any classes that you teach."]); return; }
-  const dlg = el("dialog", { class: "kdialog" });
-  const boxes: [HTMLInputElement, string][] = [];
-  const rows = list.map((g) => {
-    const box = el("input", { type: "checkbox", "aria-label": `Import ${g.name}` }) as HTMLInputElement;
-    if (g.importedAs) box.disabled = true; else boxes.push([box, g.id]);
-    const what = [g.subject, g.yearGroup ? `Year ${g.yearGroup}` : null, `${g.pupilCount} pupil${g.pupilCount === 1 ? "" : "s"}`].filter(Boolean).join(" · ");
-    return el("label", { class: "filerow", style: "cursor:pointer" }, box, " ", el("b", {}, g.name), el("span", { class: "hint" }, ` ${what}`),
-      ...(g.importedAs ? [el("span", { class: "hint" }, ` · already imported as ${g.importedAs}${g.archived ? " (archived)" : ""}: use Sync with DINO`)] : []));
-  });
-  let chosen: string[] = [];
-  dlg.append(el("h2", {}, "Import classes from DINO"),
-    el("p", { class: "hint" }, "Each class you tick becomes a group in Kerf with its pupils' DINO IDs. Pupils sign in with DINO. Their names appear once they have signed in to Kerf. You can sync a group with DINO later."),
-    el("div", {}, ...rows),
-    el("div", { class: "krow" }, btn("Cancel", () => dlg.close()), btn("Import", () => { chosen = boxes.filter(([b]) => b.checked).map(([, id]) => id); dlg.close(); }, "on")));
-  document.body.append(dlg);
-  await new Promise<void>((resolve) => { dlg.addEventListener("close", () => { dlg.remove(); resolve(); }); dlg.showModal(); });
-  if (!chosen.length) return;
-  await attempt(async () => {
-    const r = await importDinoClasses(s, chosen);
-    await infoDialog("Imported from DINO", r.map((x) => x.already ? `${x.name}: already imported as ${x.code}` : `${x.name}: group ${x.code} with ${x.pupils ?? 0} pupil${x.pupils === 1 ? "" : "s"}${x.conflicts?.length ? ` (not added, used in another school: ${x.conflicts.join(", ")})` : ""}`));
-  }, done);
-}
-
-/** Show what syncing a DINO-imported group would change, and make the changes only if the teacher says so. */
-async function syncWithDino(s: Session, code: string, done: () => void): Promise<void> {
-  let p;
-  try { p = await syncDinoClass(s, code, false); } catch (e) { await infoDialog("Couldn't compare with DINO", [msg(e)]); return; }
-  if (!p.add.length && !p.remove.length) { await infoDialog(`${code} matches DINO`, [`Everyone in the DINO class ${p.name} is in this group, and nobody else.`]); return; }
-  const lines = [...(p.add.length ? [`Add ${p.add.length}: ${p.add.join(", ")}`] : []),
-    ...(p.remove.length ? [`Remove ${p.remove.length} from this group: ${p.remove.join(", ")}. Their accounts and files are kept (a pupil in no other group is archived).`] : [])];
-  if (!confirm(`Sync ${code} with the DINO class ${p.name}?\n\n${lines.join("\n\n")}`)) return;
-  await attempt(async () => {
-    const r = await syncDinoClass(s, code, true);
-    await infoDialog(`${code} synced with DINO`, [`${r.add.length} added, ${r.remove.length} removed.`, ...(r.conflicts?.length ? [`Not added (used in another school): ${r.conflicts.join(", ")}`] : [])]);
-  }, done);
-}
-
 // ---------------------------------------------------------------- pupils
 
 const pupils: Page = {
-  key: "pupils", title: "Pupils", lead: "Every pupil in the school, by class. Pupil IDs (their DINO IDs) only, never names.",
+  key: "pupils", title: "Pupils", lead: "Every pupil in the school, by class.",
   mount(host, ctx) {
     const s = ctx.session;
     const draw = async () => {
@@ -200,8 +159,8 @@ const pupils: Page = {
       const redraw = () => void draw().catch((e) => fail(host, e));
       const rows: HTMLElement[] = [];
       for (const { c, rows: ps } of all) for (const p of ps) {
-        rows.push(el("tr", {}, cell(el("b", {}, pupilLabel(p.pupilId, p.displayName))), cell(c.code), cell(p.lastLogin ? new Date(p.lastLogin).toLocaleString() : "never"),
-          actions(...(c.source === "dino" ? [] : [btn("Remove", () => { if (confirm(`Remove ${pupilLabel(p.pupilId, p.displayName)} from ${c.code}? If this is their last group they are archived: signed out, files kept.`)) void attempt(() => removePupil(s, c.code, p.pupilId), redraw); }, "danger")]))));
+        rows.push(el("tr", {}, cell(el("b", {}, c.source === "ums" ? (p.displayName ?? p.pupilCode ?? p.pupilId) : pupilLabel(p.pupilId, p.displayName))), cell(c.source === "ums" ? (c.label ?? c.code) : c.code), cell(c.source === "ums" ? "" : p.lastLogin ? new Date(p.lastLogin).toLocaleString() : "never"),
+          actions(...(c.source === "dino" || c.source === "ums" ? [] : [btn("Remove", () => { if (confirm(`Remove ${pupilLabel(p.pupilId, p.displayName)} from ${c.code}? If this is their last group they are archived: signed out, files kept.`)) void attempt(() => removePupil(s, c.code, p.pupilId), redraw); }, "danger")]))));
       }
       const archived = gone.map((p) => el("tr", {}, cell(el("b", {}, pupilLabel(p.pupilId, p.displayName))), cell(p.lastGroup), cell(new Date(p.archivedAt).toLocaleDateString()),
         actions(...(s.role === "admin" ? [btn("Delete for good…", () => {
@@ -211,7 +170,7 @@ const pupils: Page = {
         }, "danger")] : []))));
       const waiting = cls.reduce((n, c) => n + (c.joinRequests ?? 0), 0);
       host.replaceChildren(...(waiting ? [el("p", { class: "ad-warn" }, `${waitingText(waiting)} a class. Open the class on the Classes page (Pupils…) to approve or decline.`)] : []),
-        ...(rows.length ? [table(["Pupil ID", "Class", "Last signed in", ""], rows)] : [empty(cls.length ? "No pupils yet. Open a class and add pupils' DINO IDs." : "No classes yet.")]),
+        ...(rows.length ? [table(["Pupil ID", "Class", "Last signed in", ""], rows)] : [empty(cls.length ? "No pupils yet. Open a class and add its pupils." : "No classes yet.")]),
         ...(cls.length ? [el("p", { class: "hint" }, "To add pupils, open the class on the Classes page.")] : []),
         ...(archived.length ? [el("h2", {}, "Archived pupils"), el("p", { class: "hint" }, "Out of every group: they cannot sign in, and their files are kept. Add a pupil to a group to bring them back." + (s.role === "admin" ? " Only a school admin can delete one for good." : "")),
           table(["Pupil ID", "Last group", "Archived", ""], archived)] : []));
@@ -234,7 +193,7 @@ const activities: Page = {
       host.replaceChildren(...all.map(({ c, acts }) => {
         const stats = (a: Activity) => { const n = a.counts ?? {}; return [n.submitted ? `${n.submitted} handed in` : "", n.revise ? `${n.revise} to improve` : "", n.complete ? `${n.complete} complete` : "", n.working ? `${n.working} working` : ""].filter(Boolean).join(", "); };
         const open = (start: "activities" | "progress") => void openClassWork(s, c.code, { openFile: lookAtFile }, start).then(redraw);
-        return el("section", { class: "ad-class" }, el("h2", {}, c.code, el("span", { class: "hint" }, `${c.label ? c.label + " · " : ""}${plural(c.pupilCount, "pupil")}`)),
+        return el("section", { class: "ad-class" }, el("h2", {}, c.code, el("span", { class: "hint" }, `${c.label ? c.label + " · " : ""}${c.pupilCount == null ? "" : plural(c.pupilCount, "pupil")}`)),
           acts.length ? table(["#", "Activity", "Shown to pupils", "Due", "Progress"], acts.map((a, i) => el("tr", {}, cell(String(i + 1)), cell(el("b", {}, a.title)),
             cell(el("span", { class: `ad-tag ${a.published ? "ok" : "warn"}` }, a.published ? "visible" : "hidden")), cell(shortDate(a.dueAt)), cell(stats(a))))) : empty("Nothing set for this class yet."),
           el("div", { class: "ad-bar", style: "margin-top:8px" }, btn("Manage activities…", () => open("activities"), "on"), btn("Progress and feedback…", () => open("progress"))));

@@ -30,6 +30,8 @@ class Principal:
     school: str | None = None  # None only for the platform role
     #: A site admin of Kerf (the Platform site). A DINO sign-in listed in KERF_SITE_ADMINS, or a stored platform token. Separate from the school role.
     site_admin: bool = False
+    #: The UMS sign-in behind this request (`UmsSession.id`), for calls to UMS made as this person. None for every other sign-in.
+    session: str | None = None
 
     @property
     def is_teacher(self) -> bool:

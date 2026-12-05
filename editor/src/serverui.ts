@@ -11,6 +11,7 @@ import type { DocObject } from "./doc";
 import { ANCHORS, buildJob, fromJobDimension, fromJobObjects, type Anchor, type LoadedShape, type Origin } from "./job";
 import { DEFAULT_ORIGIN, blankMeta, designName, fileKey, type ClosedFile, type FileMeta, type FileRef } from "./workspace";
 import { setPresets } from "./presets";
+import { showAgreementBanner } from "./agreement";
 import { askForReset, cleanLinkFromAddress, endEmailSignIn, passwordSignIn, readLinkToken, restoreEmailSignIn, signInPageForLink } from "./emailsignin";
 import { checkForgot, checkSignIn, schoolChoices } from "./staffpassword";
 import { goToSignInPage, readSignInMeta, signInPageFor } from "./signinpage";
@@ -117,6 +118,7 @@ export function initServerUi(ctx: ServerUiContext): ServerUiHandle {
 
   const render = () => {
     const signedIn = !!session;
+    showAgreementBanner(session?.dataState);
     const wantsGate = !signedIn && !offline;
     if (siteSignIn) { $("gate").hidden = true; if (wantsGate && !starting) leaveForSignIn(); }
     else $("gate").hidden = !wantsGate;

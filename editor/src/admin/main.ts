@@ -5,6 +5,7 @@ import "./admin.css";
 import { btn, el, msg } from "../dom";
 import { ServerError, request, type Session } from "../server";
 import { pagesFor, platformPages, type Ctx, type Page } from "./pages";
+import { showAgreementBanner } from "../agreement";
 import { askForReset, cleanLinkFromAddress, endEmailSignIn, passwordSignIn, readLinkToken, restoreEmailSignIn, signInPageForLink } from "../emailsignin";
 import { checkForgot, checkSignIn, schoolChoices } from "../staffpassword";
 import { openChangePassword } from "./changepassword";
@@ -32,6 +33,7 @@ let stopPage: () => void = () => {};
 const siteSignIn = signInPageFor("admin", readSignInMeta());
 
 function signInView(error = "", expired = false): void {
+  showAgreementBanner(null);
   stopPage();
   if (siteSignIn) { root.replaceChildren(); return goToSignInPage(siteSignIn, error, { expired }); }
   const err = el("p", { class: "ad-err", role: "alert" }, error);
@@ -120,6 +122,7 @@ async function shell(): Promise<void> {
     return;
   }
   const switchSite = (to: "platform" | "school") => { try { sessionStorage.setItem("kerf.admin.site", to); } catch { /* fine */ } void shell(); };
+  showAgreementBanner(s.dataState);
   const main = el("main", { class: "ad-main" });
   const nav = el("nav", { class: "ad-nav", "aria-label": "Admin pages" });
   let current: Page = pages[0]!;

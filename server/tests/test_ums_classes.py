@@ -330,3 +330,87 @@ def test_a_school_not_linked_to_ums_is_refused(tmp_path):
         s.get(School, "main").ums_group_id = None
     with pytest.raises(SystemExit):
         link_classes(db, "main", io.StringIO(MAP), out=lambda _: None)
+
+
+class TestCoveredClasses:
+    """The school chooses in UMS which classes Kerf covers (`licensed` on GET /v1/me/classes): false = not covered."""
+
+    def test_a_class_not_covered_is_not_listed_or_made(self, c, idp):
+        idp.classes[C1]["licensed"] = False
+        h = as_(c, idp, TEACHER, TEACHER_CAPS)
+        assert c.get("/api/v1/classes", headers=h).json() == []
+        with c.app_ref.state.db.session() as s:
+            assert s.scalar(select(SchoolClass).where(SchoolClass.source_id == C1)) is None
+
+    @pytest.mark.parametrize("licensed", [True, None])
+    def test_true_and_not_chosen_both_mean_covered(self, c, idp, licensed):
+        idp.classes[C1]["licensed"] = licensed
+        h = as_(c, idp, TEACHER, TEACHER_CAPS)
+        assert [x["label"] for x in c.get("/api/v1/classes", headers=h).json()] == ["8D Design"]
+
+    def test_no_new_activities_but_old_work_stays_readable(self, c, idp):
+        h = as_(c, idp, TEACHER, TEACHER_CAPS)
+        code = code_of(c, h)
+        assert c.post(f"/api/v1/classes/{code}/activities", json={"title": "Keyring", "published": True}, headers=h).status_code == 201
+        idp.classes[C1]["licensed"] = False
+        h = as_(c, idp, TEACHER, TEACHER_CAPS)
+        r = c.post(f"/api/v1/classes/{code}/activities", json={"title": "Box"}, headers=h)
+        assert r.status_code == 403 and r.json()["code"] == "class_not_covered"
+        assert [a["title"] for a in c.get(f"/api/v1/classes/{code}/activities", headers=h).json()] == ["Keyring"]
+
+    def test_a_pupils_classes_leave_out_the_ones_not_covered(self, c, idp):
+        from kerf_server.services_umsclasses import session_classes
+
+        as_(c, idp, ADMIN, ADMIN_CAPS)  # opens Kerf for the school
+        idp.classes[C1]["licensed"] = False
+        as_(c, idp, PUPIL, PUPIL_CAPS)
+        with c.app_ref.state.db.session() as s:
+            from kerf_server.models import UmsSession
+
+            row = s.scalar(select(UmsSession).where(UmsSession.person_id == PUPIL))
+            cls = session_classes(s, row.id)
+            assert cls["pupil"] == [] and cls["uncovered"] == [C1]
+
+
+class TestAgreementState:
+    """The school's data agreement from the context token's `data` claim: read_only refuses every write; none keeps pupil features off."""
+
+    def test_read_only_refuses_writes_but_reads_still_work(self, c, idp):
+        h = as_(c, idp, TEACHER, TEACHER_CAPS)
+        code = code_of(c, h)
+        idp.data = "read_only"
+        h = as_(c, idp, TEACHER, TEACHER_CAPS)
+        r = c.put(f"/api/v1/classes/{code}", json={"requireApproval": False}, headers=h)
+        assert r.status_code == 403 and r.json()["code"] == "school_read_only" and "read-only" in r.json()["message"]
+        r = c.post(f"/api/v1/classes/{code}/activities", json={"title": "Box"}, headers=h)
+        assert r.status_code == 403 and r.json()["code"] == "school_read_only"
+        assert c.get("/api/v1/classes", headers=h).status_code == 200
+        assert c.get(f"/api/v1/classes/{code}/activities", headers=h).status_code == 200
+        assert c.put("/api/v1/workspace", json={"tabs": []}, headers=h).status_code != 403
+        assert c.post("/api/v1/auth/logout", headers=h).status_code == 204
+
+    def test_pupils_are_held_to_it_too(self, c, idp):
+        idp.data = "read_only"
+        as_(c, idp, ADMIN, ADMIN_CAPS)
+        hp = as_(c, idp, PUPIL, PUPIL_CAPS)
+        r = c.post("/api/v1/jobs", json={}, headers=hp)
+        assert r.status_code == 403 and r.json()["code"] == "school_read_only"
+
+    def test_none_keeps_pupil_features_off_but_staff_can_set_up(self, c, idp):
+        idp.data = "none"
+        h = as_(c, idp, TEACHER, TEACHER_CAPS)
+        code = code_of(c, h)
+        assert c.put(f"/api/v1/classes/{code}", json={"requireApproval": False}, headers=h).status_code == 200
+        r = c.post(f"/api/v1/classes/{code}/pupils", json={"pupils": [{"name": "New Pupil"}]}, headers=h)
+        assert r.status_code == 403 and r.json()["code"] == "school_agreement_required"
+        r = c.post(f"/api/v1/classes/{code}/activities", json={"title": "Box"}, headers=h)
+        assert r.status_code == 403 and r.json()["code"] == "school_agreement_required"
+
+    def test_other_sign_ins_of_the_school_follow_its_ums_sessions(self, c, idp):
+        from kerf_server.security import school_data_state
+
+        idp.data = "read_only"
+        h = as_(c, idp, TEACHER, TEACHER_CAPS)
+        school = c.get("/api/v1/auth/me", headers=h).json()["school"]
+        assert school_data_state(c.app_ref.state.db, school) == "read_only"
+        assert school_data_state(c.app_ref.state.db, "nowhere") == "active"

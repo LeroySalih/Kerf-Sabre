@@ -115,7 +115,10 @@ def _check_preset(s: Session, school: str | None, preset_id: Any) -> str | None:
 
 
 def create_activity(s: Session, who, code: str, body: dict[str, Any]) -> Activity:
+    from .services_umsclasses import require_covered
+
     cls = owned_class(s, who, code)
+    require_covered(s, cls)
     nxt = (s.scalar(select(func.max(Activity.position)).where(Activity.class_code == cls.code)) or 0) + 1
     a = Activity(id="act-" + secrets.token_hex(4), class_code=cls.code, title=_clean_title(body.get("title")), instructions=str(body.get("instructions") or "")[:20000],
                  position=nxt, preset_id=_check_preset(s, cls.school_id, body.get("presetId")), due_at=_parse_due(body.get("dueAt")),
@@ -142,7 +145,10 @@ def update_activity(s: Session, who, code: str, activity_id: str, body: dict[str
 
 def copy_activities(s: Session, who, code: str, body: dict[str, Any]) -> list[Activity]:
     """Copy activities into `code` from another class this teacher looks after. Work and feedback stay behind."""
+    from .services_umsclasses import require_covered
+
     target = owned_class(s, who, code)
+    require_covered(s, target)
     source = owned_class(s, who, str(body.get("fromClass") or ""))
     q = select(Activity).where(Activity.class_code == source.code, Activity.archived.is_(False)).order_by(Activity.position, Activity.created_at)
     pool = list(s.scalars(q))
@@ -296,7 +302,10 @@ def link_job(s: Session, who, job: Job, activity_id: str | None) -> None:
 
 
 def submit(s: Session, who, activity_id: str, job_id: str | None) -> dict[str, Any]:
+    from .services_umsclasses import require_covered
+
     a = pupil_activity(s, who, activity_id)
+    require_covered(s, s.get(SchoolClass, a.class_code))
     w = s.get(ActivityWork, (who.id, a.id))
     if w is not None and w.status == "complete":
         raise ApiError(409, "conflict", "This activity is already marked complete.")

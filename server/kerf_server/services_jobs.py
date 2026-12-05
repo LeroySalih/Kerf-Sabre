@@ -18,7 +18,7 @@ from .gcode import GcodeError, Result, generate, probe_head
 from .models import ActivityWork, GcodeRow, Job, JobEvent
 from .schemas import validate
 
-SCHEMA_VERSION = "0.2.51"
+SCHEMA_VERSION = "0.2.52"
 OPEN_STATES = ("draft", "submitted", "approved", "queued")  # states a job can be cancelled from
 
 
@@ -220,6 +220,12 @@ def submit(s: Session, cfg: Settings, who, j: Job, accepted_open_paths: bool = F
     from . import services_terms as terms
 
     terms.require(s, j.school_id, "laser")
+    if who.role == "pupil" and getattr(who, "session", None):
+        from .services_umsclasses import NOT_COVERED, session_classes
+
+        cls = session_classes(s, who.session)
+        if not cls.get("pupil") and cls.get("uncovered"):  # every class of this pupil is one the school has not added to Kerf
+            raise ApiError(403, "class_not_covered", NOT_COVERED)
     if who.role == "pupil" and terms.limit(s, j.school_id, "laserGroups") is not None:
         from .services_classes import laser_groups_of
 

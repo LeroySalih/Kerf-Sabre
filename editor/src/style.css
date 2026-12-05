@@ -348,3 +348,7 @@ td.cell.st-todo { background: #f9fafb; }
 /* The Queue page's lists scroll inside the window (mountQueue sets max-height to the space left below the search bar) */
 .qc-scroll { overflow-y: auto; overscroll-behavior: contain; padding-right: 4px; }
 .qc-scroll .qc-bulk { top: 0; }
+
+/* The school's data agreement has ended (read_only) or is not signed yet (none): a banner on every page (agreement.ts). */
+.kerf-agreement { position: sticky; top: 0; z-index: 1000; padding: 8px 16px; font: 600 14px/1.4 system-ui, sans-serif; text-align: center; background: #fef3c7; color: #78350f; border-bottom: 1px solid #f59e0b; }
+.kerf-agreement[data-state="read_only"] { background: #fee2e2; color: #7f1d1d; border-bottom-color: #ef4444; }

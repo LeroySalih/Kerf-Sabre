@@ -6,7 +6,9 @@ import type { Calibration } from "./alignlogic";
 
 export interface Session { baseUrl: string; token: string; role: string; id: string; school?: string | null; /** "free" or "paid" (the queue, lasers, Station pages, camera, activities, approval). */ plan?: string | null; /** A Kerf site admin (the Platform). */ siteAdmin?: boolean; schoolCode?: string | null; /** What the school's plan gives it today (shared 0.2.47); absent from an older server. */ features?: { laser: boolean; activities: boolean } | null; limits?: Record<string, number | null> | null; classCode?: string; expiresAt?: string; /** Signed in with DINO: the access token is short-lived and renewed in place, and is never written to localStorage. */ sso?: boolean; /** Signed in with Kerf's own sign-in (staff email + password, an emailed link before passwords, a Pupil Card): kept for this tab only, never in localStorage. */ email?: boolean; /** Signed in with a Kerf staff password (shared 0.2.47): they may change it. */ password?: boolean;
   /** The person's DINO display name, kept in memory only (never stored here) so the top bar can show a name instead of an ID. Never an email. */
-  name?: string }
+  name?: string;
+  /** The school's data agreement in UMS (shared 0.2.51): read_only = nothing can change; none = no pupil features yet. */
+  dataState?: "active" | "none" | "read_only" }
 export interface Receipt { ticket?: number | null; position?: number | null; id: string; status: string; warnings?: string[]; replaced?: { id: string; ticket?: number | null }[]; estimate?: { durationS?: number; percentUsed?: number; costSar?: number | null; partAreaMm2?: number; extentMm?: Extent } }
 /** The size of the design itself (not the bed), in mm. */
 export interface Extent { widthMm: number; heightMm: number }

@@ -3,6 +3,8 @@ station (a school's laser PC and Cutter) and platform (creates schools; sees ins
 platform belongs to exactly one school and can never see another school's data."""
 from __future__ import annotations
 
+import re
+
 import hashlib
 import secrets
 from dataclasses import dataclass
@@ -101,6 +103,48 @@ def bearer(request: Request) -> str | None:
 
 
 def current_principal(request: Request) -> Principal:
+    p = _principal(request)
+    agreement_guard(request, p)
+    return p
+
+
+#: Writes that still work when a school's agreement has ended (read_only): signing in and out, the open tabs, DXF clean-up (a
+#: calculation that stores nothing) and exports. Everything else that changes something is refused (docs/AUTH-UMS.md).
+READ_ONLY_OK = re.compile(r"^/api/v1/(auth/|workspace$|dxf/cleanup$|exports?/|schools(/|$)|platform/)")
+#: Pupil features that stay off until the school has signed its data agreement (none): adding pupils, PINs and cards,
+#: join approvals, activities for pupils.
+NO_AGREEMENT_BLOCKED = re.compile(r"^/api/v1/(classes/[^/]+/(pupils|passwords|join-requests/|activities)|pupils/[^/]+/reset-pin|groups/join)")
+WRITES = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+
+
+def school_data_state(db: "Database", school: str | None) -> str:
+    """The school's data agreement as the latest UMS sign-in of anyone in it saw it (session state, not a copy); active otherwise.
+    Lets a station token (the Cutter) or any other sign-in be held to the same rule."""
+    if not school:
+        return "active"
+    from .models import UmsSession
+
+    with db.session() as s:
+        v = s.scalar(select(UmsSession.data).where(UmsSession.school_id == school, UmsSession.stage == "active", UmsSession.data.is_not(None))
+                     .order_by(UmsSession.context_exp.desc()).limit(1))
+    return v or "active"
+
+
+def agreement_guard(request: Request, p: Principal) -> None:
+    """One check for every request: a school whose UMS data agreement ended changes nothing; one that has not signed yet gets no
+    pupil features. Reading, opening and downloading always work."""
+    if request.method not in WRITES or not p.school or p.role == "platform":
+        return
+    path = request.url.path
+    state = p.data if p.session else school_data_state(request.app.state.db, p.school)
+    if state == "read_only" and not READ_ONLY_OK.match(path):
+        raise ApiError(403, "school_read_only", "Your school's agreement with mr-salih.org has ended. Kerf is read-only: you can look at "
+                                                "and download work, but not change it.")
+    if state == "none" and NO_AGREEMENT_BLOCKED.match(path):
+        raise ApiError(403, "school_agreement_required", "Your school needs to sign its data agreement in UMS first.")
+
+
+def _principal(request: Request) -> Principal:
     token = bearer(request)
     if not token:
         raise ApiError(401, "unauthorized", "Send your token as 'Authorization: Bearer <token>'.")

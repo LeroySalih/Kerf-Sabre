@@ -149,6 +149,20 @@ def classes_from_caps(caps: Any) -> dict[str, Any]:
     return out
 
 
+def covered_classes(classes: dict[str, Any], mine: list[dict[str, Any]] | None) -> dict[str, Any]:
+    """Leave out the classes the school has not added to Kerf (`licensed: false` in GET /v1/me/classes) and list them as
+    `uncovered`. `licensed` true or null (the school hasn't chosen) both mean covered. `mine` None: UMS could not say; keep all."""
+    out = dict(classes, uncovered=[])
+    if mine is None:
+        return out
+    off = [c["id"] for c in mine if c.get("licensed") is False]
+    out["uncovered"] = off
+    for r in ("teacher", "pupil"):
+        if isinstance(out.get(r), list):
+            out[r] = [i for i in out[r] if i not in off]
+    return out
+
+
 def role_from_caps(caps: Any) -> str | None:
     """A Kerf role from the context token's capacities: school_admin or group_admin > teacher > technician > pupil.
     A guardian alone cannot use Kerf (None)."""
@@ -301,8 +315,11 @@ class Ums:
         for c in rows if isinstance(rows, list) else []:
             if not isinstance(c, dict) or not _ok_id(c.get("id")):
                 continue
+            lic = c.get("licensed")
             out.append({"id": c["id"], "code": _text(c.get("code"), 64), "name": _text(c.get("name"), 128), "role": _text(c.get("role"), 16),
-                        "school": _text(c.get("school_id"), 64)})
+                        "school": _text(c.get("school_id"), 64),
+                        # does the school's choice cover this class for Kerf? true / false / null (not chosen: every class is covered)
+                        "licensed": lic if isinstance(lic, bool) else None})
         return out
 
     def class_members(self, context_token: str, class_id: str) -> dict[str, Any]:

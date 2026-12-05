@@ -2,6 +2,12 @@
 
 Schemas and the API contract are versioned together. Breaking change = major bump + migration note.
 
+## 0.2.52 - read-only schools, schools without an agreement, classes Kerf doesn't cover
+- Every write (`POST`/`PUT`/`PATCH`/`DELETE`) for a school whose UMS data agreement has ended (`dataState: read_only`) answers `403 school_read_only`, except signing in and out (`/auth/*`), the open tabs (`PUT /workspace`), `POST /dxf/cleanup` (stores nothing) and exports. Reading and downloading still work. The state comes from the person's own UMS sign-in, or for other sign-ins of the school (a Cutter's station token) from the school's latest UMS sign-in.
+- While a school has not signed its agreement (`dataState: none`) pupil features answer `403 school_agreement_required`: adding pupils, new PINs/passwords for cards, join requests, activities.
+- Classes the school has not added to Kerf in UMS (`licensed: false` on `GET /v1/me/classes`; true or null = covered) are left out of `GET /classes` and of a pupil's classes, no Kerf row is made for them, and new activities, hand-ins and files for them answer `403 class_not_covered`. Their old work stays readable for their teachers.
+- `schemaVersion` constants, `info.version`, Editor documents moved to `0.2.52`.
+
 ## 0.2.51 - UMS refusals say why; sign-in notices; the school's data agreement (additive)
 - A UMS refusal at sign-in or renewal gets its own message: `app_not_enabled`, `school_agreement_required`, `school_data_expired`, `no_school`, `signup_required`, `app_access_pending`, `app_access_revoked`, `account_not_active`. At renewal the answer is `401` with that `code` (the Editor keeps the server's words).
 - `POST /auth/ums/redeem` adds `dataState` and `notices: [{id, text}]` (shown once by the sign-in page, held in memory only); new `POST /auth/ums/notices/seen {ids}`.

@@ -17,7 +17,7 @@ from .db import Database, as_utc, utcnow
 from .errors import ApiError
 from .models import School, Token, UmsSession
 from .security import Principal, hash_token
-from .ums import (LOGIN_MINUTES, RENEW_BEFORE_S, TICKET_SECONDS, Ums, UmsError, Unreachable, classes_from_caps, data_state, deadline,
+from .ums import (LOGIN_MINUTES, RENEW_BEFORE_S, TICKET_SECONDS, Ums, UmsError, Unreachable, classes_from_caps, covered_classes, data_state, deadline,
                   new_session_token, pkce_challenge, role_from_caps, sha, utc)
 
 log = logging.getLogger("kerf.ums")
@@ -166,6 +166,7 @@ def choose(db: Database, ums: Ums, cfg: Settings, login_id: str, group_id: str, 
         _drop(db, login_id)
         raise SignInProblem("The sign-in service answered for another group. Please start again.", app)
     plan = _plan_from_ums(ums, ctx, group_id)
+    classes = _covered(ums, ctx, claims)
     ticket = secrets.token_urlsafe(32)
     with db.session() as s:
         school = _school_for(s, cfg, group_id, group_name, role, plan, app)
@@ -175,12 +176,22 @@ def choose(db: Database, ums: Ums, cfg: Settings, login_id: str, group_id: str, 
         row.group_id, row.person_id, row.role, row.school_id = group_id, claims["sub"], role, school.id
         row.sid = str(claims.get("sid") or "")[:64] or None
         row.ent = str(claims.get("ent") or "")[:40] or None
-        row.classes = classes_from_caps(claims.get("caps"))
+        row.classes = classes
         row.data = data_state(claims)
         row.context_enc, row.context_exp = ums.seal(ctx), utc(float(claims["exp"]))
     ums.hold_notices(login_id, notices)
     audit.info("ums_sign_in person=%s school=%s role=%s", claims["sub"], school.id, role)
     return {"ticket": ticket, "app": app}
+
+
+def _covered(ums: Ums, ctx: str, claims: dict[str, Any]) -> dict[str, Any]:
+    """The token's class ids, less the classes the school has not added to Kerf (read from UMS at each sign-in and renewal)."""
+    try:
+        mine = ums.my_classes(ctx)
+    except (Unreachable, UmsError) as e:
+        log.info("could not read which classes Kerf covers: %s", e)
+        mine = None
+    return covered_classes(classes_from_caps(claims.get("caps")), mine)
 
 
 def _plan_from_ums(ums: Ums, ctx: str, group_id: str) -> str | None:
@@ -356,6 +367,7 @@ def _renew(db: Database, ums: Ums, cfg: Settings, sid: str, current: Principal) 
         _end(db, ums, sid)
         raise ApiError(403, "forbidden", "Your account no longer has a role that can use Kerf in this group.")
     plan = _plan_from_ums(ums, ctx, group_id) if claims.get("ent") != old_ent else None
+    classes = _covered(ums, ctx, claims)
     with db.session() as s:
         row = s.get(UmsSession, sid)
         if row is None:
@@ -367,7 +379,7 @@ def _renew(db: Database, ums: Ums, cfg: Settings, sid: str, current: Principal) 
         row.refresh_enc = ums.seal(tokens.get("refresh_token") or refresh)
         row.context_enc, row.context_exp, row.role = ums.seal(ctx), utc(float(claims["exp"])), role
         row.ent = str(claims.get("ent") or "")[:40] or None
-        row.classes = classes_from_caps(claims.get("caps"))
+        row.classes = classes
         row.data = data_state(claims)
         tok = s.scalar(select(Token).where(Token.token_hash == row.token_hash))
         if tok is not None and tok.role != role:

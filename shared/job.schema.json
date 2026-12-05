@@ -17,7 +17,7 @@
   "additionalProperties": false,
   "properties": {
     "schemaVersion": {
-      "const": "0.2.51"
+      "const": "0.2.52"
     },
     "id": {
       "type": "string",

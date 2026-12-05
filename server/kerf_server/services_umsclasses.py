@@ -75,6 +75,24 @@ def session_classes(s: Session, session_id: str | None) -> dict[str, Any]:
     return (row.classes if row is not None and isinstance(row.classes, dict) else None) or {"teacher": [], "pupil": []}
 
 
+def uncovered_ids(s: Session, school: str | None) -> set[str]:
+    """The UMS classes the school has not added to Kerf, as the school's current sign-ins saw them (session state only)."""
+    out: set[str] = set()
+    for cls in s.scalars(select(UmsSession.classes).where(UmsSession.school_id == school, UmsSession.stage == "active")):
+        if isinstance(cls, dict) and isinstance(cls.get("uncovered"), list):
+            out |= {i for i in cls["uncovered"] if isinstance(i, str)}
+    return out
+
+
+NOT_COVERED = "Your school hasn't added this class to Kerf."
+
+
+def require_covered(s: Session, c: SchoolClass | None) -> None:
+    """New activities, hand-ins and files are refused for a class the school has not added to Kerf; its old work stays readable."""
+    if is_ums_class(c) and c.source_id in uncovered_ids(s, c.school_id):  # type: ignore[union-attr]
+        raise ApiError(403, "class_not_covered", NOT_COVERED)
+
+
 def pupil_class_ids(s: Session, pupil_id: str) -> list[str]:
     """The UMS classes in this pupil's newest active sign-in (none if they are not signed in with UMS)."""
     row = s.scalar(select(UmsSession).where(UmsSession.person_id == pupil_id, UmsSession.stage == "active", UmsSession.role == "pupil")
@@ -109,8 +127,12 @@ def teaches(s: Session, who: Principal, c: SchoolClass) -> bool:
         return False
     if who.is_admin:
         return True
-    ids = session_classes(s, who.session).get("teacher")
-    return ids == "*" or (isinstance(ids, list) and c.source_id in ids)
+    mine = session_classes(s, who.session)
+    ids = mine.get("teacher")
+    if ids == "*" or (isinstance(ids, list) and c.source_id in ids):
+        return True
+    # a class of theirs the school has not added to Kerf: still theirs, so its old work stays readable (new work is refused)
+    return isinstance(mine.get("uncovered"), list) and c.source_id in mine["uncovered"]
 
 
 def ums_row(s: Session, who: Principal, code: str) -> SchoolClass:
@@ -236,14 +258,19 @@ def class_list(s: Session, rosters: Rosters | None, who: Principal) -> list[Scho
     """The UMS classes this person may manage, each linked to its Kerf row: a teacher's own classes; a school admin's own plus every
     UMS class Kerf has seen in the school. Not signed in with UMS: only the classes Kerf has already seen (admins) or none."""
     rows: dict[str, SchoolClass] = {}
+    off = uncovered_ids(s, who.school)
     if who.session and rosters is not None:
         for c in rosters.my_classes(who):
+            if c.get("licensed") is False:  # the school has not added it to Kerf: not listed, no Kerf row made
+                off.add(c["id"])
+                continue
             if c.get("role") == "teacher" or who.is_admin:
                 row = link(s, who.school, c["id"], c.get("name") or c.get("code"))
                 rows[row.code] = row
     if who.is_admin:
         for row in s.scalars(select(SchoolClass).where(SchoolClass.school_id == who.school, SchoolClass.source == SOURCE)):
-            rows.setdefault(row.code, row)
+            if row.source_id not in off:
+                rows.setdefault(row.code, row)
     elif not who.session:
         raise ApiError(409, "ums_needed", NEED_UMS)
     return [rows[k] for k in sorted(rows)]

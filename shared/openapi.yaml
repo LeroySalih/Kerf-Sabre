@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Kerf API
-  version: 0.2.51
+  version: 0.2.52
   description: |
     Contract between Kerf Editor, Kerf Server and Kerf Cutter. Versioned with the JSON schemas in this folder.
     Units mm, bed space Y-up. Pupils are identified by pupil ID only, never name. Uploaded file names are never stored.
@@ -1827,7 +1827,7 @@ components:
         method: {type: [string, "null"], enum: [dino, password, email, group, null], description: "How this session was made (shared 0.2.47): DINO, staff email + password, an emailed link (before passwords), a Pupil Card; null for a token issued by an administrator. The Admin site offers Change password for `password`"}
         features: {type: [object, "null"], description: "What the school's plan gives it now: {laser, activities}"}
         limits: {type: [object, "null"], description: "The school's limits now (null values: no limit)"}
-        dataState: {enum: [active, none, read_only], description: "The school's data agreement in UMS (shared 0.2.51). active (a pilot counts as active; also every non-UMS sign-in); none: not signed yet, staff may set up but pupil features are off; read_only: the agreement ended, nothing can be changed but work can be read and downloaded"}
+        dataState: {enum: [active, none, read_only], description: "The school's data agreement in UMS (shared 0.2.51; enforced from 0.2.52: every write is 403 school_read_only in read_only, except /auth/*, PUT /workspace, POST /dxf/cleanup and exports; pupil features are 403 school_agreement_required in none). active (a pilot counts as active; also every non-UMS sign-in); none: not signed yet, staff may set up but pupil features are off; read_only: the agreement ended, nothing can be changed but work can be read and downloaded"}
     Terms:
       type: object
       properties:

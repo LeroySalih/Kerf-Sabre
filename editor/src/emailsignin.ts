@@ -59,8 +59,8 @@ export async function changePassword(s: Session, current: string, next: string, 
 }
 
 async function sessionFrom(baseUrl: string, token: string, f: Fetch): Promise<Session> {
-  const me = await request<{ role: string; id: string; school?: string | null; plan?: string | null; siteAdmin?: boolean; schoolCode?: string | null; features?: Session["features"]; limits?: Session["limits"]; name?: string | null; method?: string | null }>({ baseUrl, token }, "GET", "/auth/me", undefined, f);
-  return { ...(me.name ? { name: me.name } : {}), ...(me.method === "password" ? { password: true } : {}), baseUrl, token, role: me.role, id: me.id, school: me.school, plan: me.plan, siteAdmin: me.siteAdmin, schoolCode: me.schoolCode, features: me.features, limits: me.limits, email: true };
+  const me = await request<{ role: string; id: string; school?: string | null; plan?: string | null; siteAdmin?: boolean; schoolCode?: string | null; features?: Session["features"]; limits?: Session["limits"]; name?: string | null; method?: string | null; dataState?: Session["dataState"] }>({ baseUrl, token }, "GET", "/auth/me", undefined, f);
+  return { ...(me.name ? { name: me.name } : {}), ...(me.dataState && me.dataState !== "active" ? { dataState: me.dataState } : {}), ...(me.method === "password" ? { password: true } : {}), baseUrl, token, role: me.role, id: me.id, school: me.school, plan: me.plan, siteAdmin: me.siteAdmin, schoolCode: me.schoolCode, features: me.features, limits: me.limits, email: true };
 }
 
 /** An invite or reset link plus the password the person chose: the server sets it (ending their other sessions) and signs them in, kept

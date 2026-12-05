@@ -98,6 +98,27 @@ class TestDeletion:
         with app.state.db.session() as s:
             assert s.get(School, "main") is None and s.scalar(select(Job)) is None
 
+    def test_delete_a_school_never_linked_to_ums_by_its_kerf_id(self, client, tokens, app, capsys):
+        world(client, tokens)
+        assert kerf_admin(["delete-school", "--school", "main"]) == 0
+        assert "Dry run" in capsys.readouterr().out
+        with app.state.db.session() as s:
+            assert s.get(School, "main") is not None
+        assert kerf_admin(["delete-school", "--school", "main", "--apply"]) == 0
+        with app.state.db.session() as s:
+            assert s.get(School, "main") is None and s.scalar(select(Job)) is None
+
+    def test_a_linked_school_is_not_deleted_by_its_kerf_id(self, client, tokens, app):
+        world(client, tokens)
+        with app.state.db.session() as s:
+            s.get(School, "main").ums_group_id = "g-1"
+        try:
+            kerf_admin(["delete-school", "--school", "main", "--apply"])
+        except SystemExit as e:
+            assert "linked to UMS" in str(e)
+        else:
+            raise AssertionError("expected SystemExit")
+
     def test_unknown_group(self, client, tokens):
         try:
             kerf_admin(["delete-school", "nope"])

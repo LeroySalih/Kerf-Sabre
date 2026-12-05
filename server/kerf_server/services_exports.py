@@ -190,11 +190,21 @@ def delete_person(s: Session, person_id: str, apply: bool) -> dict[str, int]:
     return counts
 
 
-def delete_school(s: Session, group_id: str, apply: bool) -> dict[str, Any]:
-    """Everything Kerf holds for the school linked to this UMS group_id: the whole Kerf school. Refused while a file is on a laser."""
+def delete_school(s: Session, group_id: str | None, apply: bool, school_id: str | None = None) -> dict[str, Any]:
+    """Everything Kerf holds for the school linked to this UMS group_id: the whole Kerf school. Refused while a file is on a laser.
+    `school_id` instead names a school that was never linked to UMS (a test or stray sign-up), so it can go before drop-copies."""
     from .models import (GroupMember, Identity, JoinRequest, Person, Pupil, SignInLink, StaffAccount, Token, UmsSession)
 
-    school = s.scalar(select(School).where(School.ums_group_id == group_id))
+    if (group_id is None) == (school_id is None):
+        raise ApiError(422, "invalid", "Give either a UMS group_id or --school SCHOOL_ID.")
+    if school_id is not None:
+        school = s.get(School, school_id)
+        if school is None:
+            raise ApiError(404, "not_found", f"There is no school '{school_id}'.")
+        if school.ums_group_id:
+            raise ApiError(409, "linked", "That school is linked to UMS: delete it by its UMS group_id once UMS has deleted the group.")
+    else:
+        school = s.scalar(select(School).where(School.ums_group_id == group_id))
     if school is None:
         raise ApiError(404, "not_found", "No Kerf school is linked to that UMS group.")
     sid = school.id

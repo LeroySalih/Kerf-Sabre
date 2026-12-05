@@ -163,8 +163,11 @@ only, a backup of `/data/kerf.db` before every `--apply`, and the owner sees the
    `copies_dropped` audit event (counts only). Files, hand-ins, feedback, activities, lasers and materials stay.
 5. **DINO off.** Once UMS sign-in has been tested live: unset `KERF_DINO_SIGNIN`, then remove `sso.py`/`sso.ts` in a later release.
 
-Plans: a UMS school's plan comes from `GET /v1/groups/{grp}/entitlements?app=kerf-sabre`. Its tier sets `schools.plan` as before;
-`features` that name Kerf's features (`laser`, `activities`) and limits are held in memory (`services_terms.UMS_PLANS`) and win over
-Kerf's own terms. Still copied, to be replaced by live reads in the release that drops the columns: `schools.name|plan|terms` and
-`classes.label`.
+Plans: a UMS school's plan comes from `GET /v1/groups/{grp}/entitlements?app=kerf-sabre`: its tier and the `features` that name
+Kerf's features (`laser`, `activities`) and limits are held in memory only (`services_terms.UMS_PLANS`). When Kerf has not seen it since
+a restart, it reads it through the latest signed-in person's UMS context (`services_ums.plan_fetcher`); until then the school keeps
+everything, so lasers never stop. School and class names are likewise held in memory only (`ums_live`), filled at sign-in and from
+class lists. Since shared 0.2.56 Kerf has no columns for them: start-up drops `schools.name|plan|code|sign_in|terms` and
+`classes.label|join_code|teacher_id`, and a production server refuses to start until every school is linked and the copies are
+dropped (steps 1 to 4 above). Deploy 0.2.56 only after the move.
 

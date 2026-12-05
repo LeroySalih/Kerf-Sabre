@@ -134,7 +134,7 @@ class TestTeacherSide:
     def test_classes_pupils_and_counts(self, client, tokens):
         setup_class_with(client, tokens, ids=("P001", "P002", "P003"))
         t = auth(tokens["teacher"])
-        assert client.get(f"{API}/classes", headers=t).json() == [{"code": "9B-DT", "label": "Y9 set 2", "teacherId": "T001", "pupilCount": 3, "requireApproval": True, "joinCode": "9B-DT", "archived": False, "source": "manual", "laser": False, "joinRequests": 0, "teacherName": None}]
+        assert client.get(f"{API}/classes", headers=t).json() == [{"code": "9B-DT", "label": None, "teacherId": None, "pupilCount": 3, "requireApproval": True, "joinCode": "9B-DT", "archived": False, "source": "manual", "laser": False, "joinRequests": 0, "teacherName": None}]
         listing = client.get(f"{API}/classes/9b-dt/pupils", headers=t).json()
         assert [p["pupilId"] for p in listing] == ["P001", "P002", "P003"] and "pin" not in str(listing)
         assert client.post(f"{API}/classes", json={"code": "9b-dt"}, headers=t).status_code == 409
@@ -218,8 +218,8 @@ class TestApprovalPerClass:
     def test_a_teacher_can_change_it_later_and_it_only_affects_new_files(self, client, tokens):
         t = auth(tokens["teacher"])
         client.post(f"{API}/classes", json={"code": "Y8"}, headers=t)
-        r = client.put(f"{API}/classes/Y8", json={"requireApproval": False, "label": "Year 8"}, headers=t)
-        assert r.status_code == 200 and r.json()["requireApproval"] is False and r.json()["label"] == "Year 8"
+        r = client.put(f"{API}/classes/Y8", json={"requireApproval": False}, headers=t)
+        assert r.status_code == 200 and r.json()["requireApproval"] is False
         assert client.put(f"{API}/classes/Y8", json={"requireApproval": "no"}, headers=t).status_code == 422
         assert client.put(f"{API}/classes/NOPE", json={"requireApproval": True}, headers=t).status_code == 404
         assert client.put(f"{API}/classes/Y8", json={"requireApproval": True}, headers=auth(tokens["pupil"])).status_code == 403
@@ -234,5 +234,5 @@ class TestGroupsWithoutDino:
     def test_groups_are_kerfs_classes_with_pupil_ids_and_pupils_cannot_ask(self, client, tokens):
         setup_class_with(client, tokens)
         r = client.get(f"{API}/groups", headers=auth(tokens["teacher"]))
-        assert r.json() == [{"id": "9B-DT", "name": "Y9 set 2", "subject": None, "yearGroup": None, "pupils": ["P001", "P002"]}]
+        assert r.json() == [{"id": "9B-DT", "name": "9B-DT", "subject": None, "yearGroup": None, "pupils": ["P001", "P002"]}]
         assert client.get(f"{API}/groups", headers=auth(tokens["pupil"])).status_code == 403

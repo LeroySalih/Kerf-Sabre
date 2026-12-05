@@ -2,6 +2,13 @@
 
 Schemas and the API contract are versioned together. Breaking change = major bump + migration note.
 
+## 0.2.53 - teacher tools through UMS
+- In a school linked to UMS, `POST /classes {label, requireApproval?}` makes the class in UMS (`POST /v1/classes`, as the teacher, in their UMS school) and links it (was `409 ums_school`). `ClassInfo` of a UMS class carries the teacher's UMS `joinCode` and new `joinLink` (from `GET /v1/me/classes`), and `joinRequests: null`.
+- `GET /classes/{code}/join-requests` for a UMS class lists the pupils waiting in UMS (`id` = `pupilId` = person_id, `displayName` read for that answer only); `POST .../join-requests/{id}/approve|decline` decides in UMS. Request ids are now strings in the path (Kerf's own still numbers).
+- `POST /pupils/{pupilId}/reset-password` (teacher): a temporary password for a UMS pupil who signs in with a password (`{pupilId, temporaryPassword}`, shown once, never stored or logged); `409 no_password` for a PIN pupil.
+- All of these are refused while the school has no data agreement (`403 school_agreement_required`) or it has ended (`403 school_read_only`). Renaming a class and removing a pupil are still done by the school admin in UMS.
+- `schemaVersion` constants, `info.version`, Editor documents moved to `0.2.53`.
+
 ## 0.2.52 - read-only schools, schools without an agreement, classes Kerf doesn't cover
 - Every write (`POST`/`PUT`/`PATCH`/`DELETE`) for a school whose UMS data agreement has ended (`dataState: read_only`) answers `403 school_read_only`, except signing in and out (`/auth/*`), the open tabs (`PUT /workspace`), `POST /dxf/cleanup` (stores nothing) and exports. Reading and downloading still work. The state comes from the person's own UMS sign-in, or for other sign-ins of the school (a Cutter's station token) from the school's latest UMS sign-in.
 - While a school has not signed its agreement (`dataState: none`) pupil features answer `403 school_agreement_required`: adding pupils, new PINs/passwords for cards, join requests, activities.

@@ -33,6 +33,8 @@ class FakeUmsClasses(FakeIdentity):
         self.teachers = {C1: {TEACHER}, C2: {OTHER}}
         self.pupils = {C1: {PUPIL: ("Zoe", "Adams", "zad1")}, C2: {PUPIL2: ("Ben", "Cole", "bco1")}}
         self.made = 0
+        self.waiting = {C1: {PUPIL2: ("Ben", "Cole")}}
+        self.decided: list[tuple] = []
 
     def be(self, person: str, caps: list) -> None:
         self.person, self.caps[G1] = person, caps
@@ -44,6 +46,16 @@ class FakeUmsClasses(FakeIdentity):
 
     def __call__(self, method, url, headers, body):
         path = url.split("?")[0]
+        if path == f"{UMS}/v1/classes" and method == "POST":
+            self.calls.append(f"{method} {path}")
+            ctx = self._ctx(headers)
+            b = json.loads(body)
+            cid = f"c9999999-0000-0000-0000-{len(self.classes):012d}"
+            self.classes[cid] = {"code": f"26-{b['name'][:3].upper()}", "name": b["name"], "join_code": "JN4K7", "join_link": f"https://ums.test/join/{cid}",
+                                 "school_asked": b.get("school_id")}
+            self.teachers[cid] = {ctx["sub"]}
+            self.pupils[cid] = {}
+            return 201, {"id": cid, **{k: v for k, v in self.classes[cid].items() if k != "school_asked"}}
         if not path.startswith(f"{UMS}/v1/me/classes") and not path.startswith(f"{UMS}/v1/classes/") and not path.startswith(f"{UMS}/v1/persons/"):
             return super().__call__(method, url, headers, body)
         self.calls.append(f"{method} {path}")
@@ -55,6 +67,10 @@ class FakeUmsClasses(FakeIdentity):
             rows += [{"id": cid, **c, "role": "pupil", "school_id": "s1"} for cid, c in self.classes.items() if me in self.pupils.get(cid, {})]
             return 200, {"classes": rows}
         parts = path[len(UMS):].split("/")  # ['', 'v1', 'classes', id, ...]
+        if parts[2] == "persons" and parts[4] == "password":
+            if any(parts[3] in p and p[parts[3]][2].startswith("pin") for p in self.pupils.values()):
+                return 409, {"error": "pin_pupil"}
+            return 200, {"temporary_password": "river-tiger-42"}
         if parts[2] == "persons" and parts[4] == "pin":
             if not any(parts[3] in p for p in self.pupils.values()):
                 return 403, {"error": "forbidden"}
@@ -64,6 +80,18 @@ class FakeUmsClasses(FakeIdentity):
             return 404, {"error": "not_found"}
         if not admin and me not in self.teachers.get(cid, set()):
             return 403, {"error": "forbidden"}
+        if parts[4] == "join-requests" and method == "GET":
+            return 200, {"requests": [{"person_id": pid, "given_name": g, "family_name": f, "email": "x@y.example", "requested_at": "2026-12-05T09:00:00Z"}
+                                      for pid, (g, f) in self.waiting.get(cid, {}).items()]}
+        if parts[4] == "join-requests" and method == "POST":
+            pid, verdict = parts[5], parts[6]
+            if pid not in self.waiting.get(cid, {}):
+                return 404, {"error": "not_found"}
+            g, f = self.waiting[cid].pop(pid)
+            self.decided.append((cid, pid, verdict))
+            if verdict == "approve":
+                self.pupils[cid][pid] = (g, f, "bco1")
+            return 200, {"ok": True}
         if parts[4] == "members" and method == "GET":
             members = [{"person_id": t, "given_name": "Ms", "family_name": "Noor", "role": "teacher", "email": "noor@westfield.example", "username": None,
                         "pupil_code": None} for t in self.teachers[cid]]
@@ -146,10 +174,10 @@ class TestTeachers:
         assert [r["label"] for r in rows] == ["8D Design"]
         assert c.get(f"/api/v1/classes/{rows[0]['code']}/pupils", headers=h).status_code == 200
 
-    def test_classes_are_not_made_or_renamed_in_kerf(self, c, idp):
+    def test_classes_are_not_renamed_in_kerf(self, c, idp):
         h = as_(c, idp, TEACHER, TEACHER_CAPS)
         code = code_of(c, h)
-        assert c.post("/api/v1/classes", json={"code": "NEW"}, headers=h).json()["code"] == "ums_school"
+        assert c.post("/api/v1/classes", json={"code": "NEW"}, headers=h).json()["source"] == "ums"  # made in UMS (TestTeacherToolsThroughUms)
         assert c.put(f"/api/v1/classes/{code}", json={"label": "x"}, headers=h).json()["code"] == "ums_class"
         assert c.put(f"/api/v1/classes/{code}/pupils/{PUPIL}", json={"displayName": "x"}, headers=h).json()["code"] == "ums_class"
         assert c.delete(f"/api/v1/classes/{code}/pupils/{PUPIL}", headers=h).json()["code"] == "ums_class"
@@ -414,3 +442,52 @@ class TestAgreementState:
         school = c.get("/api/v1/auth/me", headers=h).json()["school"]
         assert school_data_state(c.app_ref.state.db, school) == "read_only"
         assert school_data_state(c.app_ref.state.db, "nowhere") == "active"
+
+
+class TestTeacherToolsThroughUms:
+    def test_make_a_class_in_ums(self, c, idp):
+        h = as_(c, idp, TEACHER, TEACHER_CAPS)
+        r = c.post("/api/v1/classes", json={"label": "10C Design", "requireApproval": False}, headers=h)
+        assert r.status_code == 201, r.text
+        doc = r.json()
+        assert doc["source"] == "ums" and doc["label"] == "10C Design" and doc["requireApproval"] is False
+        assert doc["joinCode"] == "JN4K7" and doc["joinLink"].startswith("https://ums.test/join/")
+        made = [k for k, v in idp.classes.items() if v["name"] == "10C Design"][0]
+        assert idp.classes[made]["school_asked"] == "s1"  # the teacher's UMS school, from their context token
+
+    def test_class_list_shows_the_ums_join_code_and_link(self, c, idp):
+        idp.classes[C1].update(join_code="AB12C", join_link="https://ums.test/join/c1")
+        h = as_(c, idp, TEACHER, TEACHER_CAPS)
+        [cls] = c.get("/api/v1/classes", headers=h).json()
+        assert cls["joinCode"] == "AB12C" and cls["joinLink"] == "https://ums.test/join/c1"
+
+    def test_list_and_approve_waiting_joins(self, c, idp):
+        h = as_(c, idp, TEACHER, TEACHER_CAPS)
+        code = code_of(c, h)
+        waiting = c.get(f"/api/v1/classes/{code}/join-requests", headers=h).json()
+        assert waiting == [{"id": PUPIL2, "pupilId": PUPIL2, "createdAt": "2026-12-05T09:00:00Z", "status": "pending", "archived": False,
+                            "displayName": "Ben Cole"}]  # no email
+        r = c.post(f"/api/v1/classes/{code}/join-requests/{PUPIL2}/approve", headers=h)
+        assert r.status_code == 200 and r.json()["status"] == "approved"
+        assert idp.decided == [(C1, PUPIL2, "approve")]
+        assert PUPIL2 in [p["pupilId"] for p in c.get(f"/api/v1/classes/{code}/pupils", headers=h).json()]
+
+    def test_reject_a_join(self, c, idp):
+        h = as_(c, idp, TEACHER, TEACHER_CAPS)
+        code = code_of(c, h)
+        assert c.post(f"/api/v1/classes/{code}/join-requests/{PUPIL2}/decline", headers=h).json()["status"] == "declined"
+        assert idp.decided == [(C1, PUPIL2, "reject")]
+
+    def test_temporary_password_shown_once(self, c, idp, caplog):
+        h = as_(c, idp, TEACHER, TEACHER_CAPS)
+        r = c.post(f"/api/v1/pupils/{PUPIL}/reset-password", headers=h)
+        assert r.status_code == 200 and r.json() == {"pupilId": PUPIL, "temporaryPassword": "river-tiger-42"}
+        assert "river-tiger-42" not in caplog.text
+
+    def test_all_refused_before_the_agreement(self, c, idp):
+        idp.data = "none"
+        h = as_(c, idp, TEACHER, TEACHER_CAPS)
+        code = code_of(c, h)
+        for path in ("/api/v1/classes", f"/api/v1/classes/{code}/join-requests/{PUPIL2}/approve", f"/api/v1/pupils/{PUPIL}/reset-password"):
+            r = c.post(path, json={"label": "x"}, headers=h)
+            assert r.status_code == 403 and r.json()["code"] == "school_agreement_required", path

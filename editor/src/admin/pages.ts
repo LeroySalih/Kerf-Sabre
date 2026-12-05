@@ -127,8 +127,9 @@ const classes: Page = {
           ], { ok: "Save" });
           if (v) await attempt(() => updateClass(s, c.code, { label: String(v.label ?? "").trim(), ...(fromDino ? {} : { joinCode: String(v.joinCode ?? "").trim() || c.code }) }), redraw);
         })());
-        // the join code column: classes from the school account are not joined by code
-        const join = ums ? el("span", { class: "hint", title: "Its pupils come from your school account" }, "School account")
+        // the join code column: a class from the school account is joined there, with its UMS code or link (when UMS gives them)
+        const join = ums ? (c.joinCode || c.joinLink ? el("span", { title: "Pupils join this class in your school account" }, ...(c.joinCode ? [el("code", {}, c.joinCode)] : []), ...(c.joinLink ? [" ", el("a", { href: c.joinLink, target: "_blank", rel: "noopener" }, "join link")] : []))
+          : el("span", { class: "hint", title: "Its pupils come from your school account" }, "School account"))
           : fromDino ? el("span", { class: "hint", title: "Imported from DINO: waiting to be linked to its class in your school account" }, "From DINO")
           : el("code", {}, c.joinCode ?? c.code);
         const archive = btn(c.archived ? "Bring back" : "Archive", () => {

@@ -111,9 +111,9 @@ def current_principal(request: Request) -> Principal:
 #: Writes that still work when a school's agreement has ended (read_only): signing in and out, the open tabs, DXF clean-up (a
 #: calculation that stores nothing) and exports. Everything else that changes something is refused (docs/AUTH-UMS.md).
 READ_ONLY_OK = re.compile(r"^/api/v1/(auth/|workspace$|dxf/cleanup$|exports?/|schools(/|$)|platform/)")
-#: Pupil features that stay off until the school has signed its data agreement (none): adding pupils, PINs and cards,
-#: join approvals, activities for pupils.
-NO_AGREEMENT_BLOCKED = re.compile(r"^/api/v1/(classes/[^/]+/(pupils|passwords|join-requests/|activities)|pupils/[^/]+/reset-pin|groups/join)")
+#: Pupil features and teacher tools that stay off until the school has signed its data agreement (none): making classes, adding
+#: pupils, PINs, passwords and cards, join approvals, activities for pupils.
+NO_AGREEMENT_BLOCKED = re.compile(r"^/api/v1/(classes$|classes/[^/]+/(pupils|passwords|join-requests/|activities)|pupils/[^/]+/reset-(pin|password)|groups/join)")
 WRITES = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
 

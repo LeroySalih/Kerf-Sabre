@@ -37,7 +37,7 @@ NEED_UMS = ("Classes in your school come from your school account. Sign out, the
             "(Sign in with DINO) to see them.")
 UMS_OWNS = ("This class and its pupils are kept in your school account (UMS). Change its name, pupils and their names there; "
             "Kerf follows it.")
-NO_NEW_CLASSES = "Classes in your school are made in your school account (UMS), for now in DINO. They appear here by themselves."
+NO_NEW_CLASSES = "Classes in your school are made in your school account (UMS). Sign in with your school account to make one here."
 
 
 def is_ums_school(s: Session, school: str | None) -> bool:
@@ -160,6 +160,20 @@ def _api_error(e: Exception) -> ApiError:
     return ApiError(502, "ums_error", "Your school account service would not do that. Try again, or do it in DINO.")
 
 
+def school_in(context_token: str) -> str | None:
+    """The UMS school id of the caller's teacher or school-admin capacity, from their (already checked) context token."""
+    import jwt
+
+    try:
+        caps = jwt.decode(context_token, options={"verify_signature": False}).get("caps")
+    except jwt.PyJWTError:
+        return None
+    for c in caps if isinstance(caps, list) else []:
+        if isinstance(c, dict) and c.get("r") in ("teacher", "school_admin") and isinstance(c.get("school"), str):
+            return c["school"]
+    return None
+
+
 class Rosters:
     """Reads classes and rosters from UMS with the caller's own context token, with a one-minute cache per sign-in."""
 
@@ -229,6 +243,37 @@ class Rosters:
             self.forget(who, ums_id)
         return rows[0] if rows else None
 
+    def create_class(self, who: Principal, name: str) -> dict[str, Any]:
+        ctx = self._context(who)
+        school = school_in(ctx)
+        try:
+            return self._call(self.ums.create_class, ctx, name, school)
+        finally:
+            self.forget(who)
+
+    def join_requests(self, who: Principal, ums_id: str) -> list[dict[str, Any]]:
+        ctx = self._context(who)
+        return self._call(self.ums.join_requests, ctx, ums_id)
+
+    def decide_join(self, who: Principal, ums_id: str, person_id: str, approve: bool) -> None:
+        ctx = self._context(who)
+        try:
+            self._call(self.ums.decide_join, ctx, ums_id, person_id, approve)
+        finally:
+            self.forget(who, ums_id)
+
+    def reset_password(self, who: Principal, person_id: str) -> str | None:
+        """A temporary password (shown once), or None when UMS says this pupil has no password (a PIN pupil)."""
+        ctx = self._context(who)
+        try:
+            return self.ums.reset_password(ctx, person_id)
+        except UmsError as e:
+            if e.status == 409:
+                return None
+            raise _api_error(e) from None
+        except Unreachable as e:
+            raise _api_error(e) from None
+
     def reset_pin(self, who: Principal, person_id: str) -> dict[str, Any] | None:
         """A new PIN (`{username, pin}`), or None when the pupil signs in with an email and password instead."""
         ctx = self._context(who)
@@ -286,6 +331,38 @@ def pupils(s: Session, rosters: Rosters | None, who: Principal, c: SchoolClass) 
         out.append({"pupilId": m["person_id"], "pupilCode": m.get("pupil_code"), "lastLogin": None, "locked": False, "groups": [c.code],
                     **({"displayName": m["name"]} if m.get("name") else {})})
     return out
+
+
+def join_info(rosters: Rosters | None, who: Principal) -> dict[str, dict[str, Any]]:
+    """UMS class id -> {join_code, join_link} for the caller's own classes (empty if not signed in with UMS or UMS can't say)."""
+    if rosters is None or not who.session:
+        return {}
+    try:
+        return {c["id"]: c for c in rosters.my_classes(who)}
+    except ApiError:
+        return {}
+
+
+def create_class(s: Session, rosters: Rosters | None, who: Principal, name: str | None, require_approval: bool) -> dict[str, Any]:
+    """A new class made in UMS as this teacher, linked to a Kerf row (Kerf's own settings: approval)."""
+    from . import services_people as people
+    from .services_classes import class_info
+
+    clean = people.clean_name(name)
+    if not clean:
+        raise ApiError(422, "invalid", "Give the class a name.")
+    made = need(rosters).create_class(who, clean)
+    row = link(s, who.school, made["id"], made.get("name") or clean)
+    row.require_approval = require_approval
+    info = class_info(s, row, None, None)  # type: ignore[arg-type]
+    info.update(joinCode=made.get("join_code"), joinLink=made.get("join_link"))
+    return info
+
+
+def join_requests(rosters: Rosters | None, who: Principal, c: SchoolClass) -> list[dict[str, Any]]:
+    rows = need(rosters).join_requests(who, c.source_id)  # type: ignore[arg-type]
+    return [{"id": r["person_id"], "pupilId": r["person_id"], "createdAt": r.get("at"), "status": "pending", "archived": False,
+             **({"displayName": r["name"]} if r.get("name") else {})} for r in rows]
 
 
 def split_name(name: str) -> tuple[str, str | None]:

@@ -46,7 +46,15 @@ def list_classes(request: Request, who: Principal = Depends(require("teacher")),
     if uc.is_ums_school(s, who.school):
         rows += uc.class_list(s, uc.rosters_of(request), who)
     rows = [c for c in rows if bool(c.archived) == (archived is True)]
-    return [sc.class_info(s, c, None if uc.is_ums_class(c) else counts.get(c.code, 0), waiting.get(c.code, 0)) for c in sorted(rows, key=lambda c: c.code)]
+    joins = uc.join_info(uc.rosters_of(request), who)
+    out = []
+    for c in sorted(rows, key=lambda c: c.code):
+        info = sc.class_info(s, c, None if uc.is_ums_class(c) else counts.get(c.code, 0), waiting.get(c.code, 0))
+        if uc.is_ums_class(c):  # the teacher's UMS join code and link, for pupils to join the class in UMS
+            j = joins.get(c.source_id or "", {})
+            info.update(joinCode=j.get("join_code"), joinLink=j.get("join_link"), joinRequests=None)
+        out.append(info)
+    return out
 
 
 def _opt_text(body: dict[str, Any], key: str) -> str | None:
@@ -57,13 +65,13 @@ def _opt_text(body: dict[str, Any], key: str) -> str | None:
 
 
 @router.post("/classes", status_code=201)
-def create_class(body: dict[str, Any] = Body(...), who: Principal = Depends(require("teacher")), s: Session = Depends(get_session)):
+def create_class(request: Request, body: dict[str, Any] = Body(...), who: Principal = Depends(require("teacher")), s: Session = Depends(get_session)):
     """`{code?, joinCode?, label?, requireApproval?}`. Leave `code` out and Kerf makes one; `joinCode` defaults to the code."""
-    if uc.is_ums_school(s, who.school):
-        raise ApiError(409, "ums_school", uc.NO_NEW_CLASSES)
     req = body.get("requireApproval", True)
     if not isinstance(req, bool):
         raise ApiError(422, "invalid", "requireApproval is true or false.")
+    if uc.is_ums_school(s, who.school):  # made in UMS (POST /v1/classes) as this teacher, then linked here
+        return uc.create_class(s, uc.rosters_of(request), who, _opt_text(body, "label") or _opt_text(body, "code"), req)
     c = sc.create_class(s, _opt_text(body, "code"), _opt_text(body, "label"), who.id, req, school=who.school, join_code=_opt_text(body, "joinCode"))
     return sc.class_info(s, c, 0)
 
@@ -156,6 +164,20 @@ def delete_forever(pupil_id: str, who: Principal = Depends(require("admin")), s:
     return sc.delete_pupil_forever(s, who, pupil_id)
 
 
+def reset_password(pupil_id: str, request: Request, who: Principal = Depends(require("teacher")), s: Session = Depends(get_session)):
+    """In a school linked to UMS: a temporary password for a pupil who signs in with one. Shown once, never stored or logged; UMS
+    tells the pupil at their next sign-in. `409 no_password` for a PIN pupil (give them a new PIN instead)."""
+    if not uc.is_ums_school(s, who.school):
+        raise ApiError(409, "ums_needed", uc.NEED_UMS)
+    pw = uc.need(uc.rosters_of(request)).reset_password(who, pupil_id)
+    if not pw:
+        raise ApiError(409, "no_password", "This pupil signs in with a PIN, not a password. Give them a new PIN instead.")
+    return {"pupilId": pupil_id, "temporaryPassword": pw}
+
+
+router.add_api_route("/pupils/{pupil_id}/reset-password", reset_password, methods=["POST"])
+
+
 @router.post("/pupils/{pupil_id}/reset-pin")
 def reset_pin(pupil_id: str, request: Request, who: Principal = Depends(require("teacher")), s: Session = Depends(get_session)):
     """A new password for one of Kerf's own pupils, or, in a school linked to UMS, a new UMS PIN (`pupilCode`, `schoolCode` too)."""
@@ -192,23 +214,36 @@ def my_join_requests(who: Principal = Depends(require("pupil")), s: Session = De
 
 
 @router.get("/classes/{code}/join-requests")
-def join_requests(code: str, who: Principal = Depends(require("teacher")), s: Session = Depends(get_session)):
-    """Teachers who manage the group (admins: every group of the school): pupils waiting to join it."""
+def join_requests(code: str, request: Request, who: Principal = Depends(require("teacher")), s: Session = Depends(get_session)):
+    """Teachers who manage the group (admins: every group of the school): pupils waiting to join it. A UMS class: the pupils waiting
+    in UMS (`id` = their person_id, `displayName` read from UMS for this answer only)."""
     from .. import services_joinrequests as jr
 
+    ums = _ums_class(s, who, code)
+    if ums is not None:
+        return uc.join_requests(uc.rosters_of(request), who, ums)
     return jr.for_group(s, code, who_teacher(who), who.school)
 
 
-@router.post("/classes/{code}/join-requests/{request_id}/approve")
-def approve_join(code: str, request_id: int, who: Principal = Depends(require("teacher")), s: Session = Depends(get_session)):
-    """Add the pupil to the group (their account is made if Kerf has none; an archived pupil comes back). 409 `limit_reached` when full."""
+def _decide(code: str, request_id: str, approve: bool, request: Request, who: Principal, s: Session):
     from .. import services_joinrequests as jr
 
-    return jr.decide(s, who, code, request_id, True, who_teacher(who))
+    ums = _ums_class(s, who, code)
+    if ums is not None:  # decided in UMS: the pupil joins (or not) the UMS class
+        uc.need(uc.rosters_of(request)).decide_join(who, ums.source_id, request_id, approve)  # type: ignore[arg-type]
+        return {"id": request_id, "pupilId": request_id, "status": "approved" if approve else "declined"}
+    if not request_id.isdigit():
+        raise ApiError(404, "not_found", "There is no such request for this group.")
+    return jr.decide(s, who, code, int(request_id), approve, who_teacher(who))
+
+
+@router.post("/classes/{code}/join-requests/{request_id}/approve")
+def approve_join(code: str, request_id: str, request: Request, who: Principal = Depends(require("teacher")), s: Session = Depends(get_session)):
+    """Add the pupil to the group (their account is made if Kerf has none; an archived pupil comes back). 409 `limit_reached` when full.
+    A UMS class: approved in UMS."""
+    return _decide(code, request_id, True, request, who, s)
 
 
 @router.post("/classes/{code}/join-requests/{request_id}/decline")
-def decline_join(code: str, request_id: int, who: Principal = Depends(require("teacher")), s: Session = Depends(get_session)):
-    from .. import services_joinrequests as jr
-
-    return jr.decide(s, who, code, request_id, False, who_teacher(who))
+def decline_join(code: str, request_id: str, request: Request, who: Principal = Depends(require("teacher")), s: Session = Depends(get_session)):
+    return _decide(code, request_id, False, request, who, s)

@@ -5,7 +5,7 @@ import { openClassWork, type TeacherCallbacks } from "./activitiesui";
 import { btn, el, msg } from "./dom";
 import { infoDialog, openDialog } from "./dialog";
 import {
-  addPupilsDetailed, classPupils, createClass, listClasses, mySchool, newPasswords, pupilLabel, removePupil, setPupilName,
+  addPupilsDetailed, classPupils, createClass, listClasses, mySchool, newPasswords, pupilLabel, removePupil, resetPupilPassword, setPupilName,
   type ClassInfo, type ClassPupil, type Session,
 } from "./server";
 import { openCards, parsePupilLines, type Card, type PupilLine } from "./pupilcards";
@@ -75,7 +75,13 @@ export function openClasses(session: Session, hooks: TeacherCallbacks, initialCo
       const list = el("div", {}, el("h3", {}, `Classes (${classes.length})`));
       if (!classes.length) list.append(el("p", { class: "hint" }, "No classes yet. Create one, then add its pupils. (If your school uses a school account, its classes appear here by themselves.)"));
       for (const c of classes) list.append(el("div", { class: "filerow" }, el("span", {}, `${c.label && c.source === "ums" ? c.label : `${c.code}${c.label ? ` · ${c.label}` : ""}`}${c.pupilCount == null ? "" : ` · ${c.pupilCount} pupil${c.pupilCount === 1 ? "" : "s"}`}${c.joinRequests ? ` · ${waitingText(c.joinRequests)}` : ""}`), btn("Open", () => void run(async () => { open = { code: c.code, pupils: [], waiting: [] }; }))));
+      const umsSchool = classes.some((c) => c.source === "ums");
       body.replaceChildren(list, btn("New class…", () => void (async () => {
+        if (umsSchool) { // made in the school account, so pupils can join it there
+          const v = await openDialog("New class", [{ key: "label", label: "Class name", type: "text", value: "", hint: "e.g. 10C Design. Made in your school account" }], { ok: "Create" });
+          if (v && String(v.label).trim()) await run(() => createClass(session, "", String(v.label).trim()));
+          return;
+        }
         const v = await openDialog("New class", [{ key: "code", label: "Class code", type: "text", value: "", hint: "Letters, digits, - and _" }, { key: "label", label: "Note (optional)", type: "text", value: "", hint: "For you, e.g. Y9 set 2. Not a pupil name" }], { ok: "Create" });
         if (v && String(v.code).trim()) await run(() => createClass(session, String(v.code).trim(), String(v.label).trim()));
       })(), "on"));
@@ -99,7 +105,11 @@ export function openClasses(session: Session, hooks: TeacherCallbacks, initialCo
     }
     list.append(el("h3", {}, `${code} (${open.pupils.length})`));
     if (fromDino) list.append(el("p", { class: "hint" }, "This group was imported from DINO. Its pupils now come from your school account: ask your Kerf admin to link it to its class there."));
-    if (ums) list.append(el("p", { class: "hint" }, "This class and its pupils come from your school account. Change its name, pupils and their names there (in DINO)."));
+    if (ums) {
+      const info = classes.find((c) => c.code === code);
+      list.append(el("p", { class: "hint" }, "This class and its pupils come from your school account. Pupils join it there; rename it or remove a pupil there (ask your school admin)."));
+      if (info?.joinCode || info?.joinLink) list.append(el("p", {}, "Pupils join with ", ...(info.joinCode ? [el("b", {}, info.joinCode)] : []), ...(info.joinLink ? [info.joinCode ? " or the link " : "the link ", el("a", { href: info.joinLink, target: "_blank", rel: "noopener" }, info.joinLink)] : [])));
+    }
     if (!open.pupils.length) list.append(el("p", { class: "hint" }, "No pupils yet."));
     for (const p of open.pupils) {
       list.append(el("div", { class: "filerow" },
@@ -113,7 +123,10 @@ export function openClasses(session: Session, hooks: TeacherCallbacks, initialCo
           if (!confirm(`Make a new password for ${pupilLabel(p.pupilId, p.displayName)}? Their old one stops working and they are signed out. You can print a new card.`)) return;
           void run(async () => printCards(session, classes.find((c) => c.code === code), code, await newPasswords(session, code, [p.pupilId])));
         }),
-        ...(ums ? [] : [btn("Remove", () => { if (confirm(`Remove ${pupilLabel(p.pupilId, p.displayName)} from ${code}? If this is their last group they are archived: signed out, files kept.`)) void run(() => removePupil(session, code, p.pupilId)); }, "danger")])])));
+        ...(ums ? [btn("New password…", () => {
+          if (!confirm(`Give ${p.displayName ?? p.pupilCode ?? p.pupilId} a temporary password? Their school account tells them at their next sign-in.`)) return;
+          void run(async () => { const r = await resetPupilPassword(session, p.pupilId); await infoDialog("Temporary password", [`${p.displayName ?? p.pupilCode ?? p.pupilId}: ${r.temporaryPassword}`, "Give it to the pupil now: it is not shown again."]); });
+        })] : [btn("Remove", () => { if (confirm(`Remove ${pupilLabel(p.pupilId, p.displayName)} from ${code}? If this is their last group they are archived: signed out, files kept.`)) void run(() => removePupil(session, code, p.pupilId)); }, "danger")])])));
     }
     body.replaceChildren(list, el("div", { class: "krow" }, btn("‹ All classes", () => void run(async () => { open = null; })), btn("Activities and progress…", () => void openClassWork(session, code, hooks)), ...(fromDino ? [] : [btn("New passwords and cards…", () => {
       if (!open?.pupils.length) return;

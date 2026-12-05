@@ -107,6 +107,10 @@ def _ok_id(v: Any) -> bool:
     return isinstance(v, str) and 0 < len(v) <= 64 and set(v) <= ID_OK
 
 
+def _link(v: Any) -> str | None:
+    return v.strip()[:300] if isinstance(v, str) and v.strip().startswith("https://") else None
+
+
 def _text(v: Any, n: int) -> str | None:
     return v.strip()[:n] or None if isinstance(v, str) else None
 
@@ -319,7 +323,9 @@ class Ums:
             out.append({"id": c["id"], "code": _text(c.get("code"), 64), "name": _text(c.get("name"), 128), "role": _text(c.get("role"), 16),
                         "school": _text(c.get("school_id"), 64),
                         # does the school's choice cover this class for Kerf? true / false / null (not chosen: every class is covered)
-                        "licensed": lic if isinstance(lic, bool) else None})
+                        "licensed": lic if isinstance(lic, bool) else None,
+                        # the teacher's way for pupils to join it in UMS (only on the teacher's own classes)
+                        "join_code": _text(c.get("join_code"), 32), "join_link": _link(c.get("join_link") or c.get("join_url"))})
         return out
 
     def class_members(self, context_token: str, class_id: str) -> dict[str, Any]:
@@ -342,6 +348,42 @@ class Ums:
         doc = self._ums("POST", f"/v1/classes/{urllib.parse.quote(class_id, safe='')}/pupils", context_token, pupils)  # type: ignore[arg-type]
         rows = doc.get("pupils") if isinstance(doc, dict) else None
         return [{k: r.get(k) for k in ("person_id", "school_code", "pupil_id", "pin")} for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
+
+    def create_class(self, context_token: str, name: str, school_id: str | None) -> dict[str, Any]:
+        """A new class in UMS taught by the caller: `{id, code, name, join_code?, join_link?}`."""
+        body: dict[str, Any] = {"name": name}
+        if school_id:
+            body["school_id"] = school_id
+        doc = self._ums("POST", "/v1/classes", context_token, body)
+        cls = doc.get("class") if isinstance(doc, dict) and isinstance(doc.get("class"), dict) else doc
+        if not isinstance(cls, dict) or not _ok_id(cls.get("id")):
+            raise UmsError(502, "no_class")
+        return {"id": cls["id"], "code": _text(cls.get("code"), 64), "name": _text(cls.get("name"), 128) or name,
+                "join_code": _text(cls.get("join_code"), 32), "join_link": _link(cls.get("join_link") or cls.get("join_url"))}
+
+    def join_requests(self, context_token: str, class_id: str) -> list[dict[str, Any]]:
+        """Pupils waiting to join a UMS class: `[{person_id, name, at}]`. Names for the teacher's screen only, never stored or logged."""
+        doc = self._ums("GET", f"/v1/classes/{urllib.parse.quote(class_id, safe='')}/join-requests", context_token)
+        rows = doc.get("requests", doc.get("join_requests")) if isinstance(doc, dict) else doc
+        out = []
+        for r in rows if isinstance(rows, list) else []:
+            pid = r.get("person_id") if isinstance(r, dict) else None
+            if not _ok_id(pid):
+                continue
+            name = " ".join(p.strip() for p in (r.get("given_name"), r.get("family_name")) if isinstance(p, str) and p.strip())
+            out.append({"person_id": pid, "name": name[:128] or None, "at": _text(r.get("requested_at") or r.get("created_at"), 40)})
+        return out
+
+    def decide_join(self, context_token: str, class_id: str, person_id: str, approve: bool) -> None:
+        q = urllib.parse.quote
+        self._ums("POST", f"/v1/classes/{q(class_id, safe='')}/join-requests/{q(person_id, safe='')}/{'approve' if approve else 'reject'}",
+                  context_token, {})
+
+    def reset_password(self, context_token: str, person_id: str) -> str | None:
+        """A temporary password for a pupil who signs in with one (UMS tells them at their next sign-in). Shown once, never kept."""
+        doc = self._ums("POST", f"/v1/persons/{urllib.parse.quote(person_id, safe='')}/password", context_token, {})
+        pw = (doc.get("temporary_password") or doc.get("password")) if isinstance(doc, dict) else None
+        return pw if isinstance(pw, str) and pw else None
 
     def reset_pin(self, context_token: str, person_id: str) -> dict[str, Any]:
         """A new PIN for a PIN pupil: `{username, pin}` (shown once)."""

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Kerf API
-  version: 0.2.52
+  version: 0.2.53
   description: |
     Contract between Kerf Editor, Kerf Server and Kerf Cutter. Versioned with the JSON schemas in this folder.
     Units mm, bed space Y-up. Pupils are identified by pupil ID only, never name. Uploaded file names are never stored.
@@ -1739,6 +1739,7 @@ components:
         joinCode: {type: [string, "null"], description: "What pupils type to join or sign in through the group (unique in the school; the code unless a teacher set another). Null for a group imported from DINO: its pupils come from DINO and nobody joins it by code"}
         teacherName: {type: [string, "null"], description: "The teacher's name when Kerf has one (their DINO name from sign-in, or their staff account's name)"}
         archived: {type: boolean}
+        joinLink: {type: [string, "null"], description: "A UMS class: the teacher's UMS link for pupils to join it (shared 0.2.53); joinCode is its UMS join code"}
         source: {enum: [manual, csv, dino, ums, google, microsoft], description: "Where the group came from. ums: a UMS class (shared 0.2.50). dino: imported from DINO before UMS, waiting to be linked to its UMS class (kerf-admin ums-classes)"}
         laser: {type: boolean, description: "A laser group: may send files to the laser while the school's terms limit laser groups. Set by a school admin with PUT /classes/{code} {laser}"}
         joinRequests: {type: integer, description: "Pupils waiting to join the group (POST /groups/join), for a badge (shared 0.2.47)"}
@@ -1767,6 +1768,7 @@ components:
       properties:
         pupilId: {type: string, description: "For a UMS class, the UMS person_id"}
         pupilCode: {type: [string, "null"], description: "A UMS pupil's ID on their card (shared 0.2.50)"}
+        temporaryPassword: {type: string, description: "From POST /pupils/{pupilId}/reset-password only: shown once (shared 0.2.53)"}
         displayName: {type: string, description: "Staff only. For a UMS class, the name from UMS, read for this answer and never stored"}
         lastLogin: {type: [string, "null"], format: date-time}
         locked: {type: boolean}

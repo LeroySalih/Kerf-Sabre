@@ -6,7 +6,7 @@ export type JoinStatus = "pending" | "approved" | "declined";
 /** One of the pupil's own requests (`GET /me/join-requests`). */
 export interface JoinRequestDoc { id: number; groupCode: string; groupLabel?: string | null; status: JoinStatus; createdAt?: string | null; decidedAt?: string | null }
 /** A pupil waiting to join a group, as its teacher sees them (`GET /classes/{code}/join-requests`). */
-export interface WaitingPupil { id: number; pupilId: string; displayName?: string; createdAt?: string | null; archived?: boolean }
+export interface WaitingPupil { /** A Kerf request number, or (a UMS class) the pupil's person_id. */ id: number | string; pupilId: string; displayName?: string; createdAt?: string | null; archived?: boolean }
 
 const CODE = /^[A-Za-z0-9_-]{1,32}$/;
 
@@ -37,5 +37,5 @@ export const askToJoin = (s: Session, groupCode: string, f: Fetch = fetch): Prom
 export const myJoinRequests = (s: Session, f: Fetch = fetch): Promise<JoinRequestDoc[]> => request<JoinRequestDoc[]>(s, "GET", "/me/join-requests", undefined, f);
 export const groupJoinRequests = (s: Session, code: string, f: Fetch = fetch): Promise<WaitingPupil[]> =>
   request<WaitingPupil[]>(s, "GET", `/classes/${encodeURIComponent(code)}/join-requests`, undefined, f);
-export const decideJoinRequest = (s: Session, code: string, id: number, approve: boolean, f: Fetch = fetch): Promise<{ id: number; status: JoinStatus }> =>
-  request(s, "POST", `/classes/${encodeURIComponent(code)}/join-requests/${id}/${approve ? "approve" : "decline"}`, undefined, f);
+export const decideJoinRequest = (s: Session, code: string, id: number | string, approve: boolean, f: Fetch = fetch): Promise<{ id: number | string; status: JoinStatus }> =>
+  request(s, "POST", `/classes/${encodeURIComponent(code)}/join-requests/${encodeURIComponent(String(id))}/${approve ? "approve" : "decline"}`, undefined, f);

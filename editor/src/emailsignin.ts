@@ -102,13 +102,23 @@ export async function cardSignIn(baseUrl: string, card: { schoolCode: string; gr
 
 /** The school identity service (UMS) sign-in came back with a one-time ticket: trade it for a Kerf session, kept for this tab like the
  * others (sessionStorage `kerf.email.<app>`), so /editor/ or /admin/ picks it up. The UMS tokens themselves stay on the Kerf Server. */
-export async function umsSignIn(app: App, baseUrl: string, ticket: string, f: Fetch = fetch, st: Storage = sessionStorage): Promise<Session> {
+/** A message from the school account service to show once after sign-in (e.g. "your teacher reset your password"). Never stored. */
+export interface UmsNotice { id: string; text: string }
+
+export async function umsSignIn(app: App, baseUrl: string, ticket: string, f: Fetch = fetch, st: Storage = sessionStorage): Promise<Session & { notices: UmsNotice[] }> {
   const base = normaliseBase(baseUrl);
-  const r = await request<{ token: string; expiresAt?: string }>({ baseUrl: base, token: "" }, "POST", "/auth/ums/redeem", { ticket }, f);
+  const r = await request<{ token: string; expiresAt?: string; notices?: UmsNotice[] }>({ baseUrl: base, token: "" }, "POST", "/auth/ums/redeem", { ticket }, f);
   const s = await sessionFrom(base, r.token, f);
   if (r.expiresAt) s.expiresAt = r.expiresAt;
   keep(app, r.token, base, st);
-  return s;
+  const notices = Array.isArray(r.notices) ? r.notices.filter((n) => n && typeof n.id === "string" && typeof n.text === "string") : [];
+  return Object.assign(s, { notices });
+}
+
+/** The person has read the sign-in notices: tell the server, which tells the school account service. Best effort. */
+export async function umsNoticesSeen(s: { baseUrl: string; token: string }, ids: string[], f: Fetch = fetch): Promise<void> {
+  if (!ids.length) return;
+  try { await request(s, "POST", "/auth/ums/notices/seen", { ids }, f); } catch { /* they come back at the next sign-in */ }
 }
 
 /** Where the server's school identity service sign-in starts, or null when the server does not offer it. */

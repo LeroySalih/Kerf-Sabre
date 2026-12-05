@@ -42,7 +42,9 @@ def me(request: Request, p: Principal = Depends(current_principal), s: Session =
             "schoolName": row.name if row else None, "schoolCode": row.code if row else None,
             # staff see their own name (DINO's, from sign-in, or their staff account's); never sent for pupils or stations
             "name": _staff_name(request, s, p, method, raw) if p.role in ("teacher", "admin", "technician") else None,
-            "features": now["features"] if now else None, "limits": now["limits"] if now else None}
+            "features": now["features"] if now else None, "limits": now["limits"] if now else None,
+            # the school's data agreement in UMS: active, none (not signed: no pupil features) or read_only (ended: nothing can change)
+            "dataState": p.data}
 
 
 def _staff_name(request: Request, s: Session, p: Principal, method: str | None, raw: str) -> str | None:

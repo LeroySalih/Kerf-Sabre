@@ -400,6 +400,8 @@ class UmsSession(Base):
     ent: Mapped[str | None] = mapped_column(String(40), nullable=True)
     #: The UMS class ids in the current context token: {"teacher": [ids] or "*", "pupil": [ids]}. Ids only.
     classes: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    #: The school's data agreement from the context token's `data` claim: active (a pilot counts as active), none or read_only.
+    data: Mapped[str | None] = mapped_column(String(12), nullable=True)
     context_exp: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

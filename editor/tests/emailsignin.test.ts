@@ -181,6 +181,21 @@ describe("school identity service (UMS) sign-in", () => {
     expect(JSON.parse(st.getItem("kerf.email.admin")!)).toEqual({ token: "ku_session", baseUrl: "" });
   });
 
+  it("passes on the school account service's notices, then marks them seen", async () => {
+    const seen: unknown[] = [];
+    const f = (async (url: string, init?: RequestInit) => {
+      if (url.endsWith("/auth/ums/redeem")) return json({ token: "ku_s", role: "pupil", id: "p-2", notices: [{ id: "n1", text: "Your teacher reset your password." }, { id: 3 }] });
+      if (url.endsWith("/auth/me")) return json({ role: "pupil", id: "p-2", school: "westfield-high", method: "ums" });
+      if (url.endsWith("/auth/ums/notices/seen")) { seen.push(JSON.parse(String(init?.body))); return new Response(null, { status: 204 }); }
+      return json({}, 404);
+    }) as typeof fetch;
+    const { umsSignIn, umsNoticesSeen } = await import("../src/emailsignin");
+    const s = await umsSignIn("editor", "", TOKEN, f, new Mem());
+    expect(s.notices).toEqual([{ id: "n1", text: "Your teacher reset your password." }]);
+    await umsNoticesSeen(s, s.notices.map((n) => n.id), f);
+    expect(seen).toEqual([{ ids: ["n1"] }]);
+  });
+
   it("finds the start address only when the server offers it", async () => {
     const { fetchUmsStart } = await import("../src/emailsignin");
     const cfg = (body: unknown) => (async () => json(body)) as unknown as typeof fetch;

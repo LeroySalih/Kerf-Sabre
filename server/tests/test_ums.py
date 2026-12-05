@@ -1,6 +1,7 @@
 """Sign in with UMS (docs/AUTH-UMS.md): Keycloak code + PKCE, groups, context tokens, renewal, sign-out. No network: a fake Keycloak and UMS."""
 from __future__ import annotations
 
+import html
 import json
 import time
 import urllib.parse
@@ -54,11 +55,18 @@ class FakeIdentity:
         self.forms: list[dict] = []
         self.n = 0
         self.ent = "2026-12-01T00:00:00Z"
+        self.data: str | None = None  # the context token's `data` claim (None: left out, as before Dec 5)
+        self.groups_refusal: tuple[int, str] | None = None
+        self.context_refusal: tuple[int, str] | None = None
+        self.notices: list[dict] = []
+        self.seen: list[list[str]] = []
 
     def mint(self, group: str, ttl: int = 900) -> str:
         now = int(time.time())
         claims = {"iss": UMS, "aud": self.aud, "sub": self.person, "acct": "acct-1", "grp": group, "caps": self.caps[group], "ent": self.ent,
                   "sid": "kc-session-1", "iat": now, "nbf": now, "exp": now + ttl, "jti": f"j{self.n}"}
+        if self.data is not None:
+            claims["data"] = self.data
         return jwt.encode(claims, KEY, algorithm="RS256", headers={"kid": "u1", "typ": "at+jwt"})
 
     def __call__(self, method, url, headers, body):
@@ -83,10 +91,19 @@ class FakeIdentity:
         if path == f"{UMS}/.well-known/jwks.json":
             return 200, {"keys": [JWK]}
         assert headers["Authorization"].startswith("Bearer ")
+        if path == f"{UMS}/v1/me/groups" and self.groups_refusal:
+            return self.groups_refusal[0], {"error": self.groups_refusal[1], "message": "Sam Jones may not..."}
+        if path == f"{UMS}/v1/context" and self.context_refusal:
+            return self.context_refusal[0], {"error": self.context_refusal[1]}
+        if path == f"{UMS}/v1/me/notices/seen":
+            assert headers["Authorization"].startswith("Bearer kc-access-")  # the Keycloak token, not a context token
+            self.seen.append(json.loads(body)["ids"])
+            return 204, None
         if path == f"{UMS}/v1/me/groups":
             return 200, {"groups": [dict(g, person_id=self.person, caps=self.caps.get(g["group_id"])) for g in self.groups]}
         if path == f"{UMS}/v1/context":
-            return 200, {"context_token": self.mint(json.loads(body)["group_id"]), "token_type": "Bearer", "expires_in": 900}
+            return 200, {"context_token": self.mint(json.loads(body)["group_id"]), "token_type": "Bearer", "expires_in": 900,
+                         "notices": self.notices}
         if path.endswith("/entitlements"):
             assert "app=kerf-sabre" in url
             return 200, {"subscription": None if self.tier is None else {"tier": self.tier, "plan_code": self.tier}, "features": {}}
@@ -236,6 +253,89 @@ class TestTheWayIn:
 
     def test_dino_tokens_are_not_accepted_when_dino_is_off(self, uc):
         assert uc.get("/api/v1/auth/me", headers=auth("eyJa.b.c")).status_code == 401
+
+
+class TestRefusalsSayWhy:
+    """Each refusal UMS can give gets its own plain message, never UMS's own words (which may name someone)."""
+
+    @pytest.mark.parametrize("code,words", [
+        ("app_not_enabled", "hasn't switched on Kerf yet"),
+        ("school_agreement_required", "hasn't finished setting up yet"),
+        ("school_data_expired", "account has closed"),
+        ("no_school", "isn't in a school that uses mr-salih.org apps"),
+        ("signup_required", "isn't finished. Ask your teacher"),
+        ("app_access_pending", "hasn't let your account in yet"),
+        ("app_access_revoked", "no longer lets your account in"),
+        ("account_not_active", "switched off"),
+    ])
+    def test_at_the_context(self, uc, idp, code, words):
+        idp.context_refusal = (403, code)
+        r = come_back(uc, go_to_keycloak(uc))
+        assert r.status_code == 400 and words in html.unescape(r.text)
+
+    @pytest.mark.parametrize("code,words", [("no_school", "isn't in a school"), ("signup_required", "isn't finished")])
+    def test_at_the_groups(self, uc, idp, code, words):
+        idp.groups_refusal = (403, code)
+        r = come_back(uc, go_to_keycloak(uc))
+        assert r.status_code == 400 and words in html.unescape(r.text) and "Sam Jones" not in r.text
+        assert "sign up" not in r.text.lower() and "register" not in r.text.lower()  # never sent to a sign-up page
+
+    def test_an_unknown_refusal_is_generic(self, uc, idp):
+        idp.context_refusal = (403, "something_new")
+        r = come_back(uc, go_to_keycloak(uc))
+        assert r.status_code == 400 and "would not let you into that group" in r.text
+
+    def test_at_renewal_the_session_ends_and_says_why(self, uc, uapp, idp):
+        token = sign_in(uc)
+        expire_context(uapp)
+        idp.context_refusal = (403, "app_not_enabled")
+        r = uc.get("/api/v1/auth/me", headers=auth(token))
+        assert r.status_code == 401 and r.json()["code"] == "app_not_enabled" and "switched on Kerf" in r.json()["message"]
+        assert uc.get("/api/v1/auth/me", headers=auth(token)).status_code == 401
+
+
+class TestNotices:
+    def test_shown_once_then_marked_seen(self, uc, idp, caplog):
+        idp.notices = [{"id": "n1", "kind": "password_reset", "text": "Your teacher reset your password."}, {"id": "n2"}]
+        r = come_back(uc, go_to_keycloak(uc))
+        out = uc.post("/api/v1/auth/ums/redeem", json={"ticket": ticket_of(r)}).json()
+        assert out["notices"] == [{"id": "n1", "text": "Your teacher reset your password."}]  # one without text is dropped
+        token = out["token"]
+        assert uc.post("/api/v1/auth/ums/notices/seen", json={"ids": ["n1", "not-mine"]}, headers=auth(token)).status_code == 204
+        assert idp.seen == [["n1"]]
+        # forgotten here once seen; nothing was logged
+        assert uc.post("/api/v1/auth/ums/notices/seen", json={"ids": ["n1"]}, headers=auth(token)).status_code == 204
+        assert idp.seen == [["n1"]]
+        assert "reset your password" not in caplog.text
+
+    def test_never_stored(self, uc, uapp, idp):
+        idp.notices = [{"id": "n1", "text": "Your teacher reset your password."}]
+        sign_in(uc)
+        with uapp.state.db.session() as s:
+            row = s.scalar(select(UmsSession))
+            assert "reset" not in repr({c.name: getattr(row, c.name) for c in UmsSession.__table__.columns})
+
+    def test_no_notices(self, uc, idp):
+        r = come_back(uc, go_to_keycloak(uc))
+        assert uc.post("/api/v1/auth/ums/redeem", json={"ticket": ticket_of(r)}).json()["notices"] == []
+
+    def test_needs_a_ums_session(self, uc):
+        assert uc.post("/api/v1/auth/ums/notices/seen", json={"ids": ["n1"]}).status_code == 401
+
+
+class TestDataState:
+    @pytest.mark.parametrize("claim,state", [(None, "active"), ("active", "active"), ("pilot", "active"), ("none", "none"),
+                                             ("read_only", "read_only"), ("weird", "active")])
+    def test_from_the_token(self, uc, idp, claim, state):
+        idp.data = claim
+        token = sign_in(uc)
+        assert uc.get("/api/v1/auth/me", headers=auth(token)).json()["dataState"] == state
+
+    def test_follows_renewal(self, uc, uapp, idp):
+        token = sign_in(uc)
+        idp.data = "read_only"
+        expire_context(uapp)
+        assert uc.get("/api/v1/auth/me", headers=auth(token)).json()["dataState"] == "read_only"
 
 
 def expire_context(uapp):

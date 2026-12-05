@@ -23,6 +23,8 @@ describe("server client", () => {
   it("turns server errors into readable ones", async () => {
     await expect(request({ baseUrl: "", token: "t" }, "POST", "/jobs", {}, reply(422, { code: "open_cut_path", message: "2 shapes are not closed" }))).rejects.toMatchObject({ message: "2 shapes are not closed", status: 422, code: "open_cut_path" });
     await expect(request({ baseUrl: "", token: "t" }, "GET", "/jobs", undefined, reply(401, { code: "unauthorized", message: "x" }))).rejects.toThrow(/sign-in/);
+    // the school account service ended it for a reason: keep the server's words
+    await expect(request({ baseUrl: "", token: "t" }, "GET", "/jobs", undefined, reply(401, { code: "app_not_enabled", message: "Your school hasn't switched on Kerf yet." }))).rejects.toThrow(/switched on Kerf/);
   });
 
   it("explains a network failure", async () => {

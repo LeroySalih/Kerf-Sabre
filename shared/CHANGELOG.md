@@ -2,6 +2,12 @@
 
 Schemas and the API contract are versioned together. Breaking change = major bump + migration note.
 
+## 0.2.51 - UMS refusals say why; sign-in notices; the school's data agreement (additive)
+- A UMS refusal at sign-in or renewal gets its own message: `app_not_enabled`, `school_agreement_required`, `school_data_expired`, `no_school`, `signup_required`, `app_access_pending`, `app_access_revoked`, `account_not_active`. At renewal the answer is `401` with that `code` (the Editor keeps the server's words).
+- `POST /auth/ums/redeem` adds `dataState` and `notices: [{id, text}]` (shown once by the sign-in page, held in memory only); new `POST /auth/ums/notices/seen {ids}`.
+- `GET /auth/me` adds `dataState`: `active` | `none` | `read_only` from the context token's `data` claim (missing/unknown/`pilot` = `active`).
+- `schemaVersion` constants, `info.version`, Editor documents moved to `0.2.51`.
+
 ## 0.2.50 - classes come from UMS; Import from DINO removed
 - In a school linked to UMS (`School.ums_group_id`), `GET /classes` lists the UMS classes the person teaches (a school admin: also every UMS class Kerf has seen in the school), as `ClassInfo` with `source: "ums"`, the UMS class name as `label`, `pupilCount: null`, `joinCode: null`, `teacherId: null`; Kerf's own groups from before the link are still listed until they are linked. A Kerf code is made for each UMS class the first time it is seen; activities point at it. `GET /classes/{code}/pupils` reads the roster from UMS (`pupilId` = UMS person_id, `pupilCode`, `displayName` read for that answer and never stored). `POST /classes` is `409 ums_school`; a UMS class's name, join code, pupils' names and removing pupils are `409 ums_class`; approval, archiving and laser group still change. Adding pupils makes PIN pupils in UMS (names required, `422 names_needed`; `created[].pupilCode`, `schoolCode`). `POST /classes/{code}/passwords` and `POST /pupils/{id}/reset-pin` give new UMS PINs. UMS unreachable is `503 ums_unavailable`; a teacher not signed in with UMS gets `409 ums_needed`.
 - A pupil's classes are the `pupil` classes in their UMS context token: activities, approval (a class Kerf has not seen yet needs approval) and laser groups follow them. `GET /groups` gives UMS classes with UMS person_ids.

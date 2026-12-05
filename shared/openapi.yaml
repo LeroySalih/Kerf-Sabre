@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Kerf API
-  version: 0.2.50
+  version: 0.2.51
   description: |
     Contract between Kerf Editor, Kerf Server and Kerf Cutter. Versioned with the JSON schemas in this folder.
     Units mm, bed space Y-up. Pupils are identified by pupil ID only, never name. Uploaded file names are never stored.
@@ -145,12 +145,28 @@ paths:
                   role: {enum: [pupil, teacher, admin, technician]}
                   id: {type: string, description: "The UMS person_id (the context token's sub)"}
                   app: {enum: [editor, admin]}
+                  dataState: {enum: [active, none, read_only], description: "The school's data agreement in UMS (shared 0.2.51); see Me.dataState"}
+                  notices:
+                    type: array
+                    description: "Messages from UMS to show once after sign-in (shared 0.2.51), e.g. a teacher reset the pupil's password. Held in memory only, never stored or logged. Mark them seen with /auth/ums/notices/seen."
+                    items: {type: object, properties: {id: {type: string}, text: {type: string}}}
                   expiresAt: {type: string, format: date-time}
         "401":
           description: "`bad_ticket`: used, expired or unknown"
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
+  /auth/ums/notices/seen:
+    post:
+      summary: "A UMS session (`ku_`): the person has read these sign-in notices. Kerf tells UMS (POST /v1/me/notices/seen) and forgets them (shared 0.2.51)."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [ids], properties: {ids: {type: array, items: {type: string}, maxItems: 10}}}
+      responses:
+        "204": {description: "Done (ids Kerf is not holding for this session are ignored)"}
+        "401": {description: "Not a UMS session"}
   /schools/{schoolId}:
     patch:
       summary: Site admin (Platform). Set a school's plan (free or paid) or rename it.
@@ -1811,6 +1827,7 @@ components:
         method: {type: [string, "null"], enum: [dino, password, email, group, null], description: "How this session was made (shared 0.2.47): DINO, staff email + password, an emailed link (before passwords), a Pupil Card; null for a token issued by an administrator. The Admin site offers Change password for `password`"}
         features: {type: [object, "null"], description: "What the school's plan gives it now: {laser, activities}"}
         limits: {type: [object, "null"], description: "The school's limits now (null values: no limit)"}
+        dataState: {enum: [active, none, read_only], description: "The school's data agreement in UMS (shared 0.2.51). active (a pilot counts as active; also every non-UMS sign-in); none: not signed yet, staff may set up but pupil features are off; read_only: the agreement ended, nothing can be changed but work can be read and downloaded"}
     Terms:
       type: object
       properties:

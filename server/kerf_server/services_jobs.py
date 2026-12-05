@@ -18,7 +18,7 @@ from .gcode import GcodeError, Result, generate, probe_head
 from .models import ActivityWork, GcodeRow, Job, JobEvent
 from .schemas import validate
 
-SCHEMA_VERSION = "0.2.50"
+SCHEMA_VERSION = "0.2.51"
 OPEN_STATES = ("draft", "submitted", "approved", "queued")  # states a job can be cancelled from
 
 

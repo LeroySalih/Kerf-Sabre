@@ -6,7 +6,7 @@ from typing import Any
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Body, Form, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from .. import services_ums as su
 from ..errors import ApiError
@@ -93,6 +93,19 @@ def pick(request: Request, login: str = Form(""), group: str = Form("")):
 
 @router.post("/auth/ums/redeem")
 def redeem(request: Request, body: dict[str, Any] = Body(...)) -> dict[str, Any]:
-    """The sign-in page trades `{ticket}` for `{token, role, id, app, expiresAt}`. The ticket works once, for two minutes."""
-    _ums(request)
-    return su.redeem(request.app.state.db, request.app.state.settings, body.get("ticket"))
+    """The sign-in page trades `{ticket}` for `{token, role, id, app, dataState, notices, expiresAt}`. The ticket works once, for two minutes."""
+    ums = _ums(request)
+    return su.redeem(request.app.state.db, request.app.state.settings, body.get("ticket"), ums)
+
+
+@router.post("/auth/ums/notices/seen", status_code=204)
+def notices_seen(request: Request, body: dict[str, Any] = Body(...)):
+    """The sign-in page showed UMS's notices (from the redeem answer): `{ids}`. Kerf tells UMS and forgets them."""
+    from ..security import bearer
+
+    ums = _ums(request)
+    token = bearer(request) or ""
+    if not token.startswith("ku_"):
+        raise ApiError(401, "unauthorized", su.GONE)
+    su.notices_seen(request.app.state.db, ums, token, body.get("ids"))
+    return Response(status_code=204)

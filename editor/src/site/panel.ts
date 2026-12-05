@@ -2,7 +2,7 @@
 // sign-in (DINO; staff email + password; a Pupil Card) and, for an emailed link (invite, reset, registration), shows Choose a password
 // and trades the link with that password before going on to /editor/ or /admin/, where the session is picked up again from this tab's
 // sessionStorage. The decisions are in signinlogic.ts and ../staffpassword.ts (tested).
-import { askForReset, cardSignIn, cleanLinkFromAddress, fetchUmsStart, finishEmailSignIn, finishRegistration, passwordSignIn, umsSignIn } from "../emailsignin";
+import { askForReset, cardSignIn, cleanLinkFromAddress, fetchUmsStart, finishEmailSignIn, finishRegistration, passwordSignIn, umsNoticesSeen, umsSignIn } from "../emailsignin";
 import { ServerError } from "../server";
 import { takeProblem } from "../signinpage";
 import { RULES, checkForgot, checkNewPassword, checkSignIn, schoolChoices } from "../staffpassword";
@@ -32,7 +32,7 @@ export function mountPanel(root: HTMLElement): void {
   function show(v: View, focus = false): void {
     view = v;
     for (const el of all<HTMLElement>("[data-view]")) el.hidden = el.dataset.view !== v;
-    one<HTMLElement>("[data-foot]").hidden = v === "sent" || v === "busy" || v === "choose" || v === "pick";
+    one<HTMLElement>("[data-foot]").hidden = v === "sent" || v === "busy" || v === "choose" || v === "pick" || v === "notices";
     // the panel is named by the heading of the view on show
     for (const h of all<HTMLElement>(".kp-title")) h.removeAttribute("id");
     const title = viewEl(v).querySelector<HTMLElement>(".kp-title");
@@ -71,8 +71,19 @@ export function mountPanel(root: HTMLElement): void {
   if (plan.ums) {
     const umsApp = plan.app ?? "editor";
     cleanLinkFromAddress(); // the ticket works once: never leave it in the address bar or history
+    const go = () => location.replace(destinationFor(umsApp, umsApp === "editor" ? station() : null));
     void umsSignIn(umsApp, base(), plan.ums)
-      .then(() => location.replace(destinationFor(umsApp, umsApp === "editor" ? station() : null)))
+      .then((s) => {
+        if (!s.notices.length) return go();
+        // the school account service's notices: shown once, then marked seen
+        one<HTMLElement>("[data-notice-list]").replaceChildren(...s.notices.map((n) => { const li = document.createElement("li"); li.textContent = n.text; return li; }));
+        show("notices", true);
+        const ok = one<HTMLButtonElement>("[data-notices-ok]");
+        ok.addEventListener("click", () => {
+          ok.setAttribute("aria-busy", "true");
+          void umsNoticesSeen(s, s.notices.map((n) => n.id)).finally(go);
+        }, { once: true });
+      })
       .catch((e) => { choose(umsApp === "admin" ? "staff" : "pupil"); show("form"); alert(text(e)); });
   }
 

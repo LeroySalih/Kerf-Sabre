@@ -4,7 +4,7 @@ import type { App } from "../sso";
 export type Role = "pupil" | "staff";
 /** "choose": Choose a password, for an emailed link (invite, reset, registration; shared 0.2.47). "pick": the same email and password
  * are good at several schools, choose one. "busy": a link is being traded for a session. */
-export type View = "form" | "busy" | "sent" | "expired" | "choose" | "pick";
+export type View = "form" | "busy" | "sent" | "expired" | "choose" | "pick" | "notices";
 export interface Plan {
   /** What the panel shows first. */
   view: View;

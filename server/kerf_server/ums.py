@@ -43,6 +43,7 @@ LOGIN_MINUTES = 10  # from leaving for Keycloak to choosing a group
 TICKET_SECONDS = 120  # the sign-in page trades its ticket within this
 ID_OK = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")
 TOKEN_PREFIX = "ku_"
+NOTICE_HOLD_S = 900
 
 
 class UmsError(Exception):
@@ -110,6 +111,30 @@ def _text(v: Any, n: int) -> str | None:
     return v.strip()[:n] or None if isinstance(v, str) else None
 
 
+def clean_notices(raw: Any) -> list[dict[str, str]]:
+    """UMS sign-in notices as `[{id, text}]`, at most 10. The text is whatever UMS wrote for the person (`text`, `message` or `title`)."""
+    out: list[dict[str, str]] = []
+    for n in raw if isinstance(raw, list) else []:
+        if not isinstance(n, dict) or n.get("id") is None:
+            continue
+        nid = str(n["id"])[:64]
+        text = next((n[k].strip() for k in ("text", "message", "body", "title") if isinstance(n.get(k), str) and n[k].strip()), "")
+        if nid and text:
+            out.append({"id": nid, "text": text[:500]})
+    return out[:10]
+
+
+DATA_STATES = ("active", "pilot", "none", "read_only")
+
+
+def data_state(claims: dict[str, Any]) -> str:
+    """The school's data agreement from the context token's `data` claim. Missing or unknown = active; a pilot is treated as active."""
+    v = claims.get("data")
+    if v == "pilot" or v not in DATA_STATES:
+        return "active"
+    return v
+
+
 def classes_from_caps(caps: Any) -> dict[str, Any]:
     """The class ids in the context token: `{"teacher": [ids] or "*", "pupil": [ids]}` ("*" = too many to list: ask UMS)."""
     out: dict[str, Any] = {"teacher": [], "pupil": []}
@@ -150,6 +175,24 @@ class Ums:
         self._key_lock = threading.Lock()
         self._locks: dict[str, threading.Lock] = {}
         self._locks_lock = threading.Lock()
+        self._notices: dict[str, tuple[float, list[dict[str, str]]]] = {}  # sign-in id -> (until, notices); memory only
+
+    # sign-in notices: held in memory from sign-in until the person has seen them (at most NOTICE_HOLD_S), never stored
+    def hold_notices(self, sid: str, notices: list[dict[str, str]]) -> None:
+        now = self.clock()
+        with self._locks_lock:
+            self._notices = {k: v for k, v in self._notices.items() if v[0] > now}
+            if notices:
+                self._notices[sid] = (now + NOTICE_HOLD_S, notices)
+
+    def peek_notices(self, sid: str) -> list[dict[str, str]]:
+        with self._locks_lock:
+            held = self._notices.get(sid)
+        return list(held[1]) if held and held[0] > self.clock() else []
+
+    def drop_notices(self, sid: str) -> None:
+        with self._locks_lock:
+            self._notices.pop(sid, None)
 
     # storage of secrets
     def seal(self, text: str | None) -> str | None:
@@ -228,11 +271,20 @@ class Ums:
         return out
 
     def context(self, access_token: str, group_id: str) -> str:
+        return self.context_and_notices(access_token, group_id)[0]
+
+    def context_and_notices(self, access_token: str, group_id: str) -> tuple[str, list[dict[str, str]]]:
+        """The context token and the sign-in notices UMS has for this person (e.g. "your teacher reset your password").
+        Notices are `[{id, text}]`: shown once, then marked seen; never stored in the database or logged."""
         doc = self._ums("POST", "/v1/context", access_token, {"group_id": group_id})
         tok = doc.get("context_token") if isinstance(doc, dict) else None
         if not isinstance(tok, str):
             raise UmsError(502, "no_context_token")
-        return tok
+        return tok, clean_notices(doc.get("notices"))
+
+    def notices_seen(self, access_token: str, ids: list[str]) -> None:
+        """Tell UMS the person has seen these notices (Keycloak access token, not a context token)."""
+        self._ums("POST", "/v1/me/notices/seen", access_token, {"ids": ids})
 
     def entitlements(self, context_token: str, group_id: str) -> dict[str, Any]:
         return self._ums("GET", f"/v1/groups/{urllib.parse.quote(group_id, safe='')}/entitlements?app={urllib.parse.quote(self.cfg.ums_audience)}", context_token)

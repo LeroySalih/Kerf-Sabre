@@ -42,6 +42,10 @@ export function normaliseBase(input: string): string {
 
 type Fetch = typeof fetch;
 
+/** The school account service ended this sign-in for a reason the person should see (the server words it). */
+export const UMS_REFUSALS = new Set(["app_not_enabled", "school_agreement_required", "school_data_expired", "no_school", "signup_required",
+  "app_access_pending", "app_access_revoked", "account_not_active"]);
+
 export async function request<T>(s: { baseUrl: string; token: string }, method: string, path: string, body?: unknown, f: Fetch = fetch): Promise<T> {
   let res: Response;
   try {
@@ -59,7 +63,7 @@ export async function request<T>(s: { baseUrl: string; token: string }, method: 
   if (!res.ok) {
     const e = (json ?? {}) as { code?: string; message?: string; details?: { path: string; message: string }[] };
     // a wrong Pupil Card or a used sign-in link is also a 401: keep the server's own words for those
-    const own = e.code === "bad_login" || e.code === "link_invalid";
+    const own = e.code === "bad_login" || e.code === "link_invalid" || UMS_REFUSALS.has(e.code ?? "");
     const msg = res.status === 401 && !own ? "Your sign-in is not valid any more. Sign in again." : e.message ?? `The server answered ${res.status}.`;
     throw new ServerError(msg, res.status, e.code ?? "error", e.details);
   }

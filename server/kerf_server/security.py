@@ -32,6 +32,8 @@ class Principal:
     site_admin: bool = False
     #: The UMS sign-in behind this request (`UmsSession.id`), for calls to UMS made as this person. None for every other sign-in.
     session: str | None = None
+    #: The school's data agreement from UMS: active (also a pilot), none (not signed yet) or read_only (ended). Active for other sign-ins.
+    data: str = "active"
 
     @property
     def is_teacher(self) -> bool:

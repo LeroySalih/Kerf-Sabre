@@ -131,3 +131,39 @@ def test_a_school_with_work_is_never_removed(tmp_path):
         create_school(s, "other", "Other")
     with pytest.raises(SystemExit):
         run(db, read_map(ums_map()), [("other", GROUP)], apply=True, out=lambda _: None)
+
+
+def test_a_pair_moves_a_group_code_pupil_the_map_cannot_match(tmp_path):
+    db = world(tmp_path)
+    m = read_map(io.StringIO(ums_map().getvalue() + f"dddddddd-0000-0000-0000-000000000004,,,{GROUP}\n"))
+    p = run(db, m, apply=False, out=lambda _: None, pairs={"P999": "dddddddd-0000-0000-0000-000000000004"})
+    assert ("P999", "dddddddd-0000-0000-0000-000000000004", "pair") in p.moves and "P999" not in p.unmatched
+    p = run(db, m, apply=True, out=lambda _: None, pairs={"P999": "dddddddd-0000-0000-0000-000000000004"})
+    with db.session() as s:
+        assert s.get(Pupil, "P999") is None and s.get(Pupil, "dddddddd-0000-0000-0000-000000000004") is not None
+
+
+def test_a_pair_onto_someone_not_in_the_map_is_refused(tmp_path):
+    db = world(tmp_path)
+    p = run(db, read_map(ums_map()), apply=False, out=lambda _: None, pairs={"P999": "eeeeeeee-0000-0000-0000-000000000005"})
+    assert "P999" in p.unmatched and not any(o == "P999" for o, _, _ in p.moves)
+
+
+def test_unmatched_work_is_exported_and_left_in_place(tmp_path):
+    import zipfile
+
+    db = world(tmp_path)
+    with db.session() as s:
+        s.add(Job(id="job-9", pupil_id="P999", school_id="main", status="draft", preset_id="x", preset_version=1, origin={}, objects=[]))
+    lines: list[str] = []
+    run(db, read_map(ums_map()), apply=True, out=lines.append, export_dir=str(tmp_path / "out"))
+    z = zipfile.ZipFile(tmp_path / "out" / "kerf-P999.zip")
+    assert "job-9" in z.read("files.json").decode()
+    with db.session() as s:
+        assert s.get(Job, "job-9") is not None and s.get(Pupil, "P999") is not None
+
+
+def test_pairs_csv():
+    from kerf_server.ums_migrate import read_pairs
+
+    assert read_pairs(io.StringIO("kerf_id,person_id\nP1,ABC\n\nP2 , def\n")) == {"P1": "abc", "P2": "def"}

@@ -8,6 +8,9 @@ Dry run by default: it says what it would do and changes nothing. `--apply` make
 `ums_migrations`, so running it again only does what is left. Output and logs carry IDs and counts only, never names or emails.
 
 The map is a CSV from the UMS server with the columns person_id, dino_user_id, email_sha256 (and optionally group_id); see the doc.
+People Kerf cannot match (pupils on Kerf's own group codes, who never had a DINO account) are paired by hand: `--pair KERF_ID=PERSON_ID`
+or `--pairs file.csv` (columns kerf_id, person_id). A pair wins over any other match. `--export-unmatched DIR` writes one zip of work per
+person who is still unmatched, so nothing is lost when Kerf's own accounts go; their rows are left alone.
 """
 from __future__ import annotations
 
@@ -92,8 +95,19 @@ def kerf_people(s: Session) -> set[str]:
     return ids
 
 
-def plan(s: Session, m: UmsMap) -> Plan:
+def read_pairs(f: TextIO) -> dict[str, str]:
+    """`kerf_id,person_id` rows (a header row is optional) -> {kerf_id: person_id}."""
+    out: dict[str, str] = {}
+    for row in csv.reader(f):
+        if len(row) < 2 or not row[0].strip() or row[0].strip().lower() in ("kerf_id", "kerfid"):
+            continue
+        out[row[0].strip()] = row[1].strip().lower()
+    return out
+
+
+def plan(s: Session, m: UmsMap, pairs: dict[str, str] | None = None) -> Plan:
     p = Plan()
+    pairs = pairs or {}
     p.done_before = len(s.scalars(select(UmsMigration)).all())
     ids = kerf_people(s)
     dino_of = {row.person_id: row.subject for row in s.scalars(select(Identity).where(Identity.provider == "dino"))}
@@ -105,8 +119,13 @@ def plan(s: Session, m: UmsMap) -> Plan:
             p.already.append(kid)
             continue
         target, how = None, ""
+        if kid in pairs:
+            target, how = pairs[kid], "pair"
+            if m.persons and target not in m.persons:
+                p.unmatched.append(kid)  # a typo in the pair, or a person of another group: never re-key onto an unknown id
+                continue
         for d in (low, (dino_of.get(kid) or "").lower()):
-            if d and d in m.by_dino:
+            if target is None and d and d in m.by_dino:
                 target, how = m.by_dino[d], "dino-id"
                 break
         if target is None and kid in email_of:
@@ -190,12 +209,13 @@ def _remove_empty_school(s: Session, school_id: str) -> None:
     s.execute(text('DELETE FROM "schools" WHERE id = :s'), {"s": school_id})
 
 
-def run(db: Database, m: UmsMap, links: Iterable[tuple[str, str]] = (), apply: bool = False, out=print) -> Plan:
+def run(db: Database, m: UmsMap, links: Iterable[tuple[str, str]] = (), apply: bool = False, out=print,
+        pairs: dict[str, str] | None = None, export_dir: str | None = None) -> Plan:
     with db.session() as s:
         for school_id, group_id in links:
             out(("" if apply else "[dry run] ") + link_school(s, school_id, group_id))
             s.flush()
-        p = plan(s, m)
+        p = plan(s, m, pairs)
         out(f"{'Applying' if apply else 'Dry run (nothing is changed; add --apply)'}: {len(p.already)} already UMS person_ids, "
             f"{len(p.moves)} to re-key, {len(p.unmatched)} not found in UMS, {len(p.ambiguous)} ambiguous, {len(p.conflicts)} conflicts"
             + (f" ({p.done_before} re-keyed by earlier runs)" if p.done_before else ""))
@@ -209,7 +229,13 @@ def run(db: Database, m: UmsMap, links: Iterable[tuple[str, str]] = (), apply: b
             for kid in p.already:
                 _note_identity(s, kid)
         for kid in p.unmatched:
-            out(f"  not found in UMS: {kid}")
+            out(f"  not found in UMS: {kid}" + (f"  ({count_rows(s, kid)} rows)" if not apply else ""))
+        if export_dir and p.unmatched:
+            from .services_exports import person_export
+
+            for kid in p.unmatched:
+                path = person_export(s, kid, export_dir)
+                out(f"  exported {kid}'s work to {path}")
         for kid in p.ambiguous:
             out(f"  ambiguous (one email, several UMS people): {kid}")
         for old, new in p.conflicts:

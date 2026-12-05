@@ -128,6 +128,26 @@ def pupil_export(s: Session, who) -> bytes:
     return _zip(files)
 
 
+def person_export(s: Session, person_id: str, out_dir: str) -> str:
+    """kerf-admin ums-migrate --export-unmatched: everything one person made, as a zip in out_dir (named by their Kerf ID, never a name).
+    Nothing is changed or deleted."""
+    import os
+    import re as _re
+
+    jobs = list(s.scalars(select(Job).where(Job.pupil_id == person_id).order_by(Job.created_at)))
+    work = list(s.scalars(select(ActivityWork).where(ActivityWork.pupil_id == person_id)))
+    fb = list(s.scalars(select(Feedback).where(Feedback.pupil_id == person_id)))
+    files = {"README.txt": f"Kerf export of the work of Kerf person {person_id}, who had no UMS account when Kerf moved to UMS sign-in.\n"
+                           "files.json: designs (shapes in millimetres); file-history.json: what happened to each file; gcode/: what was cut.\n",
+             "hand-ins.json": [_row(w) for w in work], "feedback.json": [_row(f) for f in fb], **_jobs(s, jobs)}
+    os.makedirs(out_dir, exist_ok=True)
+    path = os.path.join(out_dir, "kerf-" + _re.sub(r"[^A-Za-z0-9_.-]", "_", person_id) + ".zip")
+    with open(path, "wb") as f:
+        f.write(_zip(files))
+    audit.info("export unmatched person=%s files=%d handIns=%d", person_id, len(jobs), len(work))
+    return path
+
+
 # ---------------------------------------------------------------- deletion (kerf-admin)
 
 def _delete_jobs(s: Session, job_ids: list[str]) -> None:

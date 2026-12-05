@@ -69,6 +69,9 @@ def main(argv: list[str] | None = None) -> int:
     um.add_argument("--map", required=True, help="CSV from the UMS server: person_id,dino_user_id,email_sha256[,group_id] ('-' = stdin)")
     um.add_argument("--link", action="append", default=[], metavar="SCHOOL=GROUP", help="link a Kerf school to its UMS group id (repeatable)")
     um.add_argument("--group", help="only use map rows of this UMS group id")
+    um.add_argument("--pair", action="append", default=[], metavar="KERF_ID=PERSON_ID", help="move this Kerf person onto this UMS person_id (repeatable)")
+    um.add_argument("--pairs", help="CSV of pairs: kerf_id,person_id")
+    um.add_argument("--export-unmatched", metavar="DIR", help="write a zip of each unmatched person's work to DIR (their rows stay)")
     um.add_argument("--apply", action="store_true", help="make the changes (without it nothing is changed)")
     uc_ = sub.add_parser("ums-classes", help="link a UMS school's old Kerf groups to their UMS classes (dry run unless --apply; re-runnable)")
     uc_.add_argument("--school", required=True, help="the Kerf school (already linked to its UMS group with ums-migrate --link)")
@@ -158,9 +161,18 @@ def main(argv: list[str] | None = None) -> int:
             if not school or not group:
                 raise SystemExit("--link is SCHOOL=GROUP, e.g. --link main=0b7c...")
             links.append((school.strip(), group.strip().lower()))
+        pairs: dict[str, str] = {}
+        if args.pairs:
+            with open(args.pairs, newline="") as f:
+                pairs.update(um_.read_pairs(f))
+        for item in args.pair:
+            kid, _, pid = item.partition("=")
+            if not kid.strip() or not pid.strip():
+                raise SystemExit("--pair is KERF_ID=PERSON_ID, e.g. --pair P001=0b7c...")
+            pairs[kid.strip()] = pid.strip().lower()
         with (sys.stdin if args.map == "-" else open(args.map, newline="")) as f:
             m = um_.read_map(f, args.group)
-        um_.run(db, m, links, apply=args.apply)
+        um_.run(db, m, links, apply=args.apply, pairs=pairs, export_dir=args.export_unmatched)
     elif args.cmd == "ums-classes":
         from . import ums_classes as ucl
 

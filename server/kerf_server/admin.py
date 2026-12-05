@@ -84,7 +84,8 @@ def main(argv: list[str] | None = None) -> int:
     dp.add_argument("person_id")
     dp.add_argument("--apply", action="store_true", help="delete (without it only the counts are printed)")
     ds = sub.add_parser("delete-school", help="delete the whole Kerf school linked to a UMS group_id, after UMS deleted it (dry run unless --apply)")
-    ds.add_argument("group_id")
+    ds.add_argument("group_id", nargs="?", help="the UMS group_id the school is linked to")
+    ds.add_argument("--school", help="instead: the Kerf school ID of a school that was never linked to UMS (e.g. a test sign-up)")
     ds.add_argument("--apply", action="store_true", help="delete (without it only the counts are printed)")
     args = ap.parse_args(argv)
 
@@ -196,7 +197,7 @@ def main(argv: list[str] | None = None) -> int:
 
         try:
             with db.session() as s:
-                counts = ex.delete_person(s, args.person_id, args.apply) if args.cmd == "delete-person" else ex.delete_school(s, args.group_id, args.apply)
+                counts = ex.delete_person(s, args.person_id, args.apply) if args.cmd == "delete-person" else ex.delete_school(s, args.group_id, args.apply, school_id=args.school)
         except ApiError as e:
             raise SystemExit(e.message) from None
         print(("Deleted: " if args.apply else "Dry run (nothing deleted; add --apply): ") + ", ".join(f"{k} {v}" for k, v in counts.items()))

@@ -152,7 +152,7 @@ only, a backup of `/data/kerf.db` before every `--apply`, and the owner sees the
 
 1. **Schools.** Every Kerf school maps to one verified UMS school group (made or verified in UMS by the owner), then
    `kerf-admin ums-migrate --map ... --link <school>=<group id>`. A Kerf school with no UMS school, after its admin has been told:
-   `GET /exports/school` (or `kerf-admin delete-school --apply` after exporting) once the owner agrees.
+   `GET /exports/school`, then `kerf-admin delete-school --school <school>` (dry run, then `--apply`) once the owner agrees.
 2. **People.** `ums-migrate --map ...` (DINO ids already match; staff by email hash), then `--pairs pairs.csv` for group-code pupils,
    then `--apply --export-unmatched /data/unmatched` (see above). Unmatched work is exported, never deleted, until the owner decides.
 3. **Classes.** `kerf-admin ums-classes --school <school> --map ... [--pair CODE=CLASS_ID] --apply` links each Kerf group to its UMS

@@ -78,6 +78,8 @@ def main(argv: list[str] | None = None) -> int:
     uc_.add_argument("--map", required=True, help="CSV from the UMS server: class_id,code,name,group_id ('-' = stdin)")
     uc_.add_argument("--pair", action="append", default=[], metavar="CODE=UMS_CLASS_ID", help="link this Kerf group to this UMS class (repeatable)")
     uc_.add_argument("--apply", action="store_true", help="make the changes (without it nothing is changed)")
+    dc = sub.add_parser("drop-copies", help="delete Kerf's copies of people, names and memberships once every school is in UMS (dry run unless --apply)")
+    dc.add_argument("--apply", action="store_true", help="delete (without it only the counts are printed)")
     dp = sub.add_parser("delete-person", help="delete everything Kerf holds for a UMS person_id, after UMS deleted them (dry run unless --apply)")
     dp.add_argument("person_id")
     dp.add_argument("--apply", action="store_true", help="delete (without it only the counts are printed)")
@@ -184,6 +186,10 @@ def main(argv: list[str] | None = None) -> int:
             pairs.append((code, cid))
         with (sys.stdin if args.map == "-" else open(args.map, newline="")) as f:
             ucl.run(db, args.school, f, pairs, apply=args.apply)
+    elif args.cmd == "drop-copies":
+        from . import drop_copies
+
+        drop_copies.run(db, apply=args.apply)
     elif args.cmd in ("delete-person", "delete-school"):
         from . import services_exports as ex
         from .errors import ApiError

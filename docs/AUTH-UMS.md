@@ -143,3 +143,28 @@ Run it after `ums-migrate --link` (people first, so the pupils' work is already 
 
 Set `KERF_DINO_SIGNIN=false`, check, then delete `sso.py`'s DINO parts, the `dino` sign-in method and its Editor code (`sso.ts`) in a
 later change.
+
+## The move to one sign-in, in order (owner's decisions, 2026-12-05)
+
+Everyone signs in through UMS; Kerf has no sign-up or accounts of its own (shared 0.2.55). Kerf keeps no copies of identity or
+roster data: it keys its own work on UMS ids and reads the rest from UMS when it needs it. Per school, dry run first, ids and counts
+only, a backup of `/data/kerf.db` before every `--apply`, and the owner sees the counts before anything is applied or dropped:
+
+1. **Schools.** Every Kerf school maps to one verified UMS school group (made or verified in UMS by the owner), then
+   `kerf-admin ums-migrate --map ... --link <school>=<group id>`. A Kerf school with no UMS school, after its admin has been told:
+   `GET /exports/school` (or `kerf-admin delete-school --apply` after exporting) once the owner agrees.
+2. **People.** `ums-migrate --map ...` (DINO ids already match; staff by email hash), then `--pairs pairs.csv` for group-code pupils,
+   then `--apply --export-unmatched /data/unmatched` (see above). Unmatched work is exported, never deleted, until the owner decides.
+3. **Classes.** `kerf-admin ums-classes --school <school> --map ... [--pair CODE=CLASS_ID] --apply` links each Kerf group to its UMS
+   class. A group with no UMS class: the school makes it in UMS, then link it.
+4. **Drop the copies.** `kerf-admin drop-copies` prints what it would delete (staff accounts, emailed links, pending registrations,
+   non-UMS identities, group-code pupils, memberships, join requests, DINO display names, people's Kerf tokens, school codes and
+   sign-in settings, UMS classes' join codes and teachers). `--apply` refuses while any school is unlinked, and writes one
+   `copies_dropped` audit event (counts only). Files, hand-ins, feedback, activities, lasers and materials stay.
+5. **DINO off.** Once UMS sign-in has been tested live: unset `KERF_DINO_SIGNIN`, then remove `sso.py`/`sso.ts` in a later release.
+
+Plans: a UMS school's plan comes from `GET /v1/groups/{grp}/entitlements?app=kerf-sabre`. Its tier sets `schools.plan` as before;
+`features` that name Kerf's features (`laser`, `activities`) and limits are held in memory (`services_terms.UMS_PLANS`) and win over
+Kerf's own terms. Still copied, to be replaced by live reads in the release that drops the columns: `schools.name|plan|terms` and
+`classes.label`.
+

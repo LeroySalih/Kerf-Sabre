@@ -7,6 +7,7 @@ Schemas and the API contract are versioned together. Breaking change = major bum
 - Removed: `POST /auth/staff/login`, `/auth/password/forgot`, `/auth/password/change`, `/auth/email/start`, `/auth/email/finish`, `/auth/register`, `/auth/register/finish`, `/auth/pupil` (Pupil Cards), `GET /staff/people`, `POST /staff/invite`, `DELETE /staff/people/{personId}`, `GET|PATCH /school/sign-in`, `POST /groups/join`, `GET /me/join-requests`; `adminEmail` on `POST /schools`; `email`, `password` and `registration` in `GET /auth/config`. `/register` redirects to `/sign-in`. Old emailed links are ignored.
 - Kerf's own groups take no join requests (`GET /classes/{code}/join-requests` is `[]`, deciding is `404`), and outside development servers (`KERF_AUTH_MODE=pins`) they make no classes, pupils, passwords or cards: `409 use_school_account`. UMS classes are unchanged.
 - A UMS school's Kerf appears when its staff first sign in (no `KERF_REGISTRATION` switch). `KERF_REGISTRATION`, `RESEND_API`, `KERF_EMAIL_FROM` and `KERF_ADMIN_EMAIL` are no longer read.
+- A UMS school's plan `features` (laser, activities, limits) from `entitlements?app=kerf-sabre` are honoured, held in memory only. `kerf-admin drop-copies` deletes Kerf's copies of people and memberships once every school is in UMS (dry run unless `--apply`).
 - `kerf-admin ums-migrate` gains `--pair KERF_ID=PERSON_ID`, `--pairs file.csv` and `--export-unmatched DIR` (docs/AUTH-UMS.md).
 - `schemaVersion` constants, `info.version`, Editor documents moved to `0.2.55`.
 

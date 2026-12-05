@@ -138,8 +138,39 @@ def _active(g: dict[str, Any], now: datetime) -> bool:
         end is None or now < as_utc(datetime.fromisoformat(end.replace("Z", "+00:00"))))
 
 
+#: A UMS school's Kerf plan as UMS gave it (`GET /v1/groups/{grp}/entitlements?app=kerf-sabre`): group_id -> {tier, features, limits}.
+#: Held in memory only (no copy in the database), refreshed at each sign-in and whenever the token's `ent` changes.
+UMS_PLANS: dict[str, dict[str, Any]] = {}
+
+
+def hold_ums_plan(group_id: str, doc: Any) -> str | None:
+    """Read an entitlements answer: keep its features and limits for this group in memory and return the tier (free, paid or None).
+    `features` may name Kerf's features (laser, activities: true/false) and limits (a number, or null for no limit); anything else
+    is ignored. Without `features` only the tier counts, as before."""
+    if not isinstance(doc, dict):
+        return None
+    sub = doc.get("subscription")
+    tier = "free" if sub is None else (sub.get("tier") if isinstance(sub, dict) and sub.get("tier") in ("free", "paid") else None)
+    raw = doc.get("features")
+    if isinstance(raw, dict) and any(k in raw for k in FEATURES + LIMITS):
+        feats = {k: bool(raw[k]) for k in FEATURES if k in raw}
+        lims = {k: (raw[k] if raw[k] is None or (isinstance(raw[k], int) and not isinstance(raw[k], bool) and raw[k] >= 0) else None)
+                for k in LIMITS if k in raw}
+        UMS_PLANS[group_id] = {"tier": tier, "features": feats, "limits": lims}
+    else:
+        UMS_PLANS.pop(group_id, None)
+    return tier
+
+
 def effective(row: School | None, now: datetime | None = None) -> dict[str, Any]:
-    """What the school has right now: `{features, limits, grants: [active grant labels and ends], paid}`."""
+    """What the school has right now: `{features, limits, grants: [active grant labels and ends], paid}`. A UMS school whose
+    entitlements named features gets exactly those (missing features off, missing limits unlimited on a paid tier)."""
+    ums = UMS_PLANS.get(row.ums_group_id) if row is not None and row.ums_group_id else None
+    if ums is not None:
+        paid = ums["tier"] == "paid"
+        base = EVERYTHING if paid else BUILT_IN
+        return {"features": {k: bool(ums["features"].get(k, base["features"][k])) for k in FEATURES},
+                "limits": {k: ums["limits"].get(k, base["limits"][k]) for k in LIMITS}, "grants": [], "paid": paid}
     if row is None or row.plan != "free":
         return {**copy.deepcopy(EVERYTHING), "grants": [], "paid": True}
     now = now or utcnow()

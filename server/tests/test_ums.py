@@ -46,6 +46,7 @@ class FakeIdentity:
         self.groups = [{"group_id": G1, "name": "Westfield High", "kind": "school"}]
         self.caps = {G1: [{"r": "teacher", "school": "s1", "classes": []}], G2: [{"r": "pupil", "school": "s2", "classes": []}]}
         self.tier: str | None = "paid"
+        self.features: dict = {}
         self.person = PERSON
         self.aud = "kerf-sabre"
         self.down = False
@@ -106,7 +107,7 @@ class FakeIdentity:
                          "notices": self.notices}
         if path.endswith("/entitlements"):
             assert "app=kerf-sabre" in url
-            return 200, {"subscription": None if self.tier is None else {"tier": self.tier, "plan_code": self.tier}, "features": {}}
+            return 200, {"subscription": None if self.tier is None else {"tier": self.tier, "plan_code": self.tier}, "features": self.features}
         if path == f"{UMS}/v1/me/person":
             return 200, {"id": self.person, "given_name": "Sam", "family_name": "Jones"}
         return 404, {"error": "not_found"}
@@ -336,6 +337,21 @@ class TestDataState:
         idp.data = "read_only"
         expire_context(uapp)
         assert uc.get("/api/v1/auth/me", headers=auth(token)).json()["dataState"] == "read_only"
+
+
+class TestPlanFeaturesFromUms:
+    def test_the_kerf_plan_features_and_limits_come_from_ums_and_are_not_stored(self, uc, uapp, idp):
+        from kerf_server.services_terms import UMS_PLANS
+
+        idp.tier, idp.features = "free", {"laser": True, "activities": False, "filesPerPupil": 5, "somethingElse": 1}
+        try:
+            me = uc.get("/api/v1/auth/me", headers=auth(sign_in(uc))).json()
+            assert me["features"] == {"laser": True, "activities": False} and me["limits"]["filesPerPupil"] == 5
+            with uapp.state.db.session() as s:
+                school = s.get(School, me["school"])
+                assert school.terms is None or "somethingElse" not in str(school.terms)  # held in memory, not copied into the school
+        finally:
+            UMS_PLANS.clear()
 
 
 def expire_context(uapp):

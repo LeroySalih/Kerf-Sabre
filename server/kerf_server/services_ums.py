@@ -195,17 +195,16 @@ def _covered(ums: Ums, ctx: str, claims: dict[str, Any]) -> dict[str, Any]:
 
 
 def _plan_from_ums(ums: Ums, ctx: str, group_id: str) -> str | None:
-    """The group's tier (free or paid) from UMS; None if UMS cannot say (the school keeps the plan it has). No billing logic here."""
+    """The group's tier (free or paid) from UMS; None if UMS cannot say (the school keeps the plan it has). The plan's `features`
+    are held in memory (services_terms.UMS_PLANS), never stored. No billing logic here."""
+    from .services_terms import hold_ums_plan
+
     try:
         doc = ums.entitlements(ctx, group_id)
     except (Unreachable, UmsError) as e:
         log.info("could not read the group's plan from UMS: %s", e)
         return None
-    sub = doc.get("subscription") if isinstance(doc, dict) else None
-    if sub is None:
-        return "free"
-    tier = sub.get("tier") if isinstance(sub, dict) else None
-    return tier if tier in ("free", "paid") else None
+    return hold_ums_plan(group_id, doc)
 
 
 def _apply_plan(s, school: School, plan: str | None) -> None:

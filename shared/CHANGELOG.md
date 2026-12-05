@@ -2,6 +2,11 @@
 
 Schemas and the API contract are versioned together. Breaking change = major bump + migration note.
 
+## 0.2.54 - exports of Kerf's own work; deletion commands (additive)
+- `GET /exports/me` (anyone signed in: their files, hand-ins and feedback), `GET /exports/classes` (teacher: the classes they teach, with activities, hand-ins, feedback and the files made for them), `GET /exports/school` (school admin: everything Kerf holds for the school, including lasers and materials). Each is a zip of JSON (and G-code) keyed on UMS ids: no names, emails, PINs, passwords or sign-in data. Each export is an `audit_events` row (`action: export`, counts only). They work while the school is read-only.
+- `kerf-admin delete-person <person_id>` and `kerf-admin delete-school <group_id>`: dry run (counts) unless `--apply`; run when UMS has deleted the person or the school group (UMS sends no webhooks yet).
+- `schemaVersion` constants, `info.version`, Editor documents moved to `0.2.54`.
+
 ## 0.2.53 - teacher tools through UMS
 - In a school linked to UMS, `POST /classes {label, requireApproval?}` makes the class in UMS (`POST /v1/classes`, as the teacher, in their UMS school) and links it (was `409 ums_school`). `ClassInfo` of a UMS class carries the teacher's UMS `joinCode` and new `joinLink` (from `GET /v1/me/classes`), and `joinRequests: null`.
 - `GET /classes/{code}/join-requests` for a UMS class lists the pupils waiting in UMS (`id` = `pupilId` = person_id, `displayName` read for that answer only); `POST .../join-requests/{id}/approve|decline` decides in UMS. Request ids are now strings in the path (Kerf's own still numbers).

@@ -76,3 +76,24 @@ describe("pupilLabel", () => {
     expect(pupilLabel(undefined, undefined)).toBe("");
   });
 });
+
+describe("exports", () => {
+  it("fetches the zip with the session's token and keeps the server's file name", async () => {
+    const { fetchExport } = await import("../src/server");
+    let auth = "";
+    const f = (async (url: string, init?: RequestInit) => {
+      expect(url).toBe("https://kerf.test/api/v1/exports/me");
+      auth = (init?.headers as Record<string, string>).Authorization ?? "";
+      return new Response(new Uint8Array([80, 75, 3, 4]), { status: 200, headers: { "content-type": "application/zip", "content-disposition": 'attachment; filename="kerf-my-work-2026-12-05.zip"' } });
+    }) as typeof fetch;
+    const r = await fetchExport({ baseUrl: "https://kerf.test", token: "ku_x", role: "pupil", id: "p" }, "me", f);
+    expect(auth).toBe("Bearer ku_x");
+    expect(r.name).toBe("kerf-my-work-2026-12-05.zip");
+    expect(r.blob.size).toBe(4);
+  });
+  it("keeps the server's words when it says no", async () => {
+    const { fetchExport } = await import("../src/server");
+    const f = (async () => new Response(JSON.stringify({ code: "forbidden", message: "Only your school's Kerf admin can export the whole school." }), { status: 403 })) as unknown as typeof fetch;
+    await expect(fetchExport({ baseUrl: "", token: "t", role: "teacher", id: "t" }, "school", f)).rejects.toThrow(/Kerf admin/);
+  });
+});

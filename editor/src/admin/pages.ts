@@ -17,6 +17,7 @@ import {
   addStaff, classActivities, classPupils, controlStation, disconnectStation, cutterCommand, cutterKinds, deleteMachine, getMachineDoc, listMachines, makeCutterPackage, putMachine, createClass, createSchool, mySchool, setAutoApprove, renameSchool, listPresets, createPreset, putPreset, describeDuration, listClasses, listQueue, listSchools, listStaff, listStations,
   listJobsByStatus, pupilLabel, requeueJob, updateSchool, getSignIn, setSignIn, type SignInSettings, getDefaultTerms, setDefaultTerms, listStaffPeople, inviteStaff, removeStaffPerson, archivedPupils, deletePupilForever, getSchoolTerms, setSchoolTerms, myTerms, isPaid, hasActivities, deletePreset, STATUS_TEXT, removePupil, revokeStaff, updateClass,
   type Activity, type CutterKind, type JobSummary, type Session, type StationInfo,
+  downloadExport,
 } from "../server";
 
 export interface Ctx { session: Session; school: string; go: (key: string) => void; /** The school has a new name: the Admin header shows it at once. */ renamed?: (name: string) => void }
@@ -80,7 +81,11 @@ const overview: Page = {
         card(`${online}/${stations.length}`, "stations online", "stations"), card(classes.length, "classes", "classes"),
         card(classes.some((c) => c.pupilCount == null) ? "–" : classes.reduce((n, c) => n + (c.pupilCount ?? 0), 0), "pupils", "pupils"));
       [...cards.children].forEach((c, i) => { const to = ["queue", "queue", "stations", "classes", "pupils"][i]!; c.addEventListener("click", () => ctx.go(to)); });
-      host.replaceChildren(cards, ...(waiting.length ? [el("p", {}, btn(`Review ${plural(waiting.length, "file")}`, () => ctx.go("queue"), "on"))] : []));
+      // Kerf's own work as a zip (UMS exports people and classes itself). Works while the school is read-only.
+      const exportBtn = (scope: "school" | "classes", label: string) => btn(label, () => void downloadExport(ctx.session, scope).catch((e) => alert(e instanceof Error ? e.message : String(e))));
+      const exports = el("p", {}, ...(ctx.session.role === "admin" ? [exportBtn("school", "Download all the school's Kerf work")] : []),
+        ...(ctx.session.role === "teacher" || ctx.session.role === "admin" ? [" ", exportBtn("classes", "Download my classes' work")] : []));
+      host.replaceChildren(cards, ...(waiting.length ? [el("p", {}, btn(`Review ${plural(waiting.length, "file")}`, () => ctx.go("queue"), "on"))] : []), exports);
     }, 5000);
   },
 };

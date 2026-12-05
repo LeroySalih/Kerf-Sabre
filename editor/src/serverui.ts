@@ -18,7 +18,7 @@ import { checkForgot, checkSignIn, schoolChoices } from "./staffpassword";
 import { goToSignInPage, readSignInMeta, signInPageFor } from "./signinpage";
 import { Renewer, SsoError, beginSignIn, cleanAddress, endSignIn, fetchAuthConfig, finishSignIn, readCallback, restoreSignIn, type AuthConfig, type Tokens } from "./sso";
 import {
-  STATUS_TEXT, ServerError, isPaid, hasActivities, personLabel, cancelJob, deleteJob, getJob, getWorkspace, putWorkspace, renameJob, type RemoteWorkspace, type WorkspaceTab, myActivity, submitActivity, type MyActivity, logout, describeDuration, listJobs, listPresets, listQueue, queueText, type QueueEntry, request, saveDraft, saveSession, sendJob, submitJob,
+  STATUS_TEXT, ServerError, downloadExport, isPaid, hasActivities, personLabel, cancelJob, deleteJob, getJob, getWorkspace, putWorkspace, renameJob, type RemoteWorkspace, type WorkspaceTab, myActivity, submitActivity, type MyActivity, logout, describeDuration, listJobs, listPresets, listQueue, queueText, type QueueEntry, request, saveDraft, saveSession, sendJob, submitJob,
   type JobSummary, type Session,
 } from "./server";
 
@@ -564,6 +564,12 @@ export function initServerUi(ctx: ServerUiContext): ServerUiHandle {
       if (view === "server") drawServer(); else drawBrowser();
     }
     draw();
+    // all of this person's work, as a zip (works even when the school is read-only)
+    const exp = document.createElement("button");
+    exp.textContent = "Download all my work";
+    exp.title = "Your files, hand-ins and feedback as a zip";
+    exp.addEventListener("click", () => { void downloadExport(session!, "me").catch(async (e) => infoDialog("Couldn't download your work", [handle(e)])); });
+    dlg.append(exp);
     document.body.append(dlg);
     dlg.addEventListener("close", () => dlg.remove());
     dlg.showModal();

@@ -128,6 +128,32 @@ export const listGroups = (s: Session, f?: Fetch) => request<GroupInfo[]>(s, "GE
 export const listClasses = (s: Session, f?: Fetch, archived = false) => request<ClassInfo[]>(s, "GET", archived ? "/classes?archived=true" : "/classes", undefined, f);
 /** A blank code: Kerf makes one. */
 export const createClass = (s: Session, code: string, label: string, requireApproval = true, f?: Fetch) => request<ClassInfo>(s, "POST", "/classes", { ...(code ? { code } : {}), label, requireApproval }, f);
+/** Kerf's own work as a zip (shared 0.2.54): "me" (my files, hand-ins, feedback), "classes" (a teacher's classes), "school" (an admin). */
+export type ExportScope = "me" | "classes" | "school";
+export async function fetchExport(s: Session, scope: ExportScope, f: Fetch = fetch): Promise<{ name: string; blob: Blob }> {
+  let res: Response;
+  try { res = await f(`${s.baseUrl}/api/v1/exports/${scope}`, { headers: { Authorization: `Bearer ${s.token}` } }); }
+  catch { throw new ServerError("Can't reach the server. Check the address and your network.", 0, "network"); }
+  if (!res.ok) {
+    let e: { code?: string; message?: string } = {};
+    try { e = await res.json(); } catch { /* not JSON */ }
+    throw new ServerError(e.message ?? `The server answered ${res.status}.`, res.status, e.code ?? "error");
+  }
+  const cd = res.headers.get("content-disposition") ?? "";
+  const name = /filename="([^"]+)"/.exec(cd)?.[1] ?? `kerf-${scope}.zip`;
+  return { name, blob: await res.blob() };
+}
+
+/** Fetch an export and save it to the computer's downloads. */
+export async function downloadExport(s: Session, scope: ExportScope): Promise<void> {
+  const { name, blob } = await fetchExport(s, scope);
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+}
+
 /** A UMS pupil who signs in with a password: a temporary one, shown once (UMS tells them at their next sign-in) (shared 0.2.53). */
 export const resetPupilPassword = (s: Session, pupilId: string, f?: Fetch) => request<{ pupilId: string; temporaryPassword: string }>(s, "POST", `/pupils/${encodeURIComponent(pupilId)}/reset-password`, undefined, f);
 export const updateClass = (s: Session, code: string, body: { label?: string; requireApproval?: boolean; joinCode?: string | null; archived?: boolean; laser?: boolean }, f?: Fetch) => request<ClassInfo>(s, "PUT", `/classes/${encodeURIComponent(code)}`, body, f);

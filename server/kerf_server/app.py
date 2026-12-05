@@ -90,6 +90,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api = APIRouter(prefix=API)
     api.include_router(auth.router)
     api.include_router(ums_api.router)
+    from .api import exports as exports_api
+
+    api.include_router(exports_api.router)
     api.include_router(catalog.router)
     api.include_router(schools.router)
     api.include_router(classes.router)

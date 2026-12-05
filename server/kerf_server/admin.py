@@ -75,6 +75,12 @@ def main(argv: list[str] | None = None) -> int:
     uc_.add_argument("--map", required=True, help="CSV from the UMS server: class_id,code,name,group_id ('-' = stdin)")
     uc_.add_argument("--pair", action="append", default=[], metavar="CODE=UMS_CLASS_ID", help="link this Kerf group to this UMS class (repeatable)")
     uc_.add_argument("--apply", action="store_true", help="make the changes (without it nothing is changed)")
+    dp = sub.add_parser("delete-person", help="delete everything Kerf holds for a UMS person_id, after UMS deleted them (dry run unless --apply)")
+    dp.add_argument("person_id")
+    dp.add_argument("--apply", action="store_true", help="delete (without it only the counts are printed)")
+    ds = sub.add_parser("delete-school", help="delete the whole Kerf school linked to a UMS group_id, after UMS deleted it (dry run unless --apply)")
+    ds.add_argument("group_id")
+    ds.add_argument("--apply", action="store_true", help="delete (without it only the counts are printed)")
     args = ap.parse_args(argv)
 
     db, cfg = _db()
@@ -166,6 +172,16 @@ def main(argv: list[str] | None = None) -> int:
             pairs.append((code, cid))
         with (sys.stdin if args.map == "-" else open(args.map, newline="")) as f:
             ucl.run(db, args.school, f, pairs, apply=args.apply)
+    elif args.cmd in ("delete-person", "delete-school"):
+        from . import services_exports as ex
+        from .errors import ApiError
+
+        try:
+            with db.session() as s:
+                counts = ex.delete_person(s, args.person_id, args.apply) if args.cmd == "delete-person" else ex.delete_school(s, args.group_id, args.apply)
+        except ApiError as e:
+            raise SystemExit(e.message) from None
+        print(("Deleted: " if args.apply else "Dry run (nothing deleted; add --apply): ") + ", ".join(f"{k} {v}" for k, v in counts.items()))
     return 0
 
 

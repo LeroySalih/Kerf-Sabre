@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Kerf API
-  version: 0.2.53
+  version: 0.2.54
   description: |
     Contract between Kerf Editor, Kerf Server and Kerf Cutter. Versioned with the JSON schemas in this folder.
     Units mm, bed space Y-up. Pupils are identified by pupil ID only, never name. Uploaded file names are never stored.
@@ -156,6 +156,30 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
+  /exports/me:
+    get:
+      summary: "Anyone signed in: their own files, hand-ins and feedback as a zip of JSON and G-code, keyed on UMS ids (shared 0.2.54). Works while the school is read-only. Recorded in audit_events."
+      responses:
+        "200": {description: "application/zip", content: {application/zip: {schema: {type: string, format: binary}}}}
+  /exports/classes:
+    get:
+      summary: "Teacher: the classes they teach, with activities, hand-ins, feedback and the files made for them, as a zip (shared 0.2.54)."
+      responses:
+        "200": {description: "application/zip", content: {application/zip: {schema: {type: string, format: binary}}}}
+  /exports/school:
+    get:
+      summary: "School admin: everything Kerf holds for the school (files, history, G-code, classes, activities, hand-ins, feedback, lasers, materials) as a zip (shared 0.2.54). 403 for others."
+      responses:
+        "200": {description: "application/zip", content: {application/zip: {schema: {type: string, format: binary}}}}
+        "403": {description: "Not a school admin"}
+  /pupils/{pupilId}/reset-password:
+    post:
+      summary: "Teacher, school linked to UMS: a temporary password for a pupil who signs in with one; shown once, never stored or logged; UMS tells the pupil at their next sign-in (shared 0.2.53). 409 no_password for a PIN pupil."
+      parameters:
+        - {name: pupilId, in: path, required: true, schema: {type: string}}
+      responses:
+        "200": {description: "{pupilId, temporaryPassword}"}
+        "409": {description: "no_password"}
   /auth/ums/notices/seen:
     post:
       summary: "A UMS session (`ku_`): the person has read these sign-in notices. Kerf tells UMS (POST /v1/me/notices/seen) and forgets them (shared 0.2.51)."

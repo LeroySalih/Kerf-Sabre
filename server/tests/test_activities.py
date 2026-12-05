@@ -58,8 +58,8 @@ class TestTeacherSetsActivities:
     def test_only_the_classes_own_teacher(self, client, tokens, app):
         make(client, tokens)
         a = act(client, tokens)
-        other = auth(issue_token(app.state.db, "teacher", "T002"))
-        assert client.get(f"{API}/classes", headers=other).json() == []  # not their class
+        other = auth(other_school_teacher(app))
+        assert client.get(f"{API}/classes", headers=other).json() == []  # not their school's class
         for call in (lambda: client.get(f"{API}/classes/9B-DT/activities", headers=other), lambda: client.post(f"{API}/classes/9B-DT/activities", json={"title": "x"}, headers=other),
                      lambda: client.get(f"{API}/classes/9B-DT/progress", headers=other), lambda: client.get(f"{API}/classes/9B-DT/pupils", headers=other),
                      lambda: client.post(f"{API}/pupils/P001/reset-pin", headers=other), lambda: client.get(f"{API}/classes/9B-DT/pupils/P001/jobs", headers=other),
@@ -67,6 +67,16 @@ class TestTeacherSetsActivities:
             assert call().status_code == 404
         for who in ("pupil", "station"):
             assert client.post(f"{API}/classes/9B-DT/activities", json={"title": "x"}, headers=auth(tokens[who])).status_code == 403
+
+
+def other_school_teacher(app) -> str:
+    """A teacher of another school (a school's teachers share its classes: who teaches what is UMS's)."""
+    from kerf_server.services_schools import create_school
+
+    with app.state.db.session() as s:
+        if s.get(__import__("kerf_server.models", fromlist=["School"]).School, "elsewhere") is None:
+            create_school(s, "elsewhere")
+    return issue_token(app.state.db, "teacher", "T002", school="elsewhere")
 
 
 class TestPupilWorksThrough:
@@ -194,7 +204,10 @@ def test_an_old_database_gains_the_new_columns(tmp_path):
 
     with db.session() as s:
         row = s.scalar(select(SchoolClass))
-        assert (row.code, row.label, row.teacher_id) == ("9B", "x", None)
+        assert row.code == "9B" and row.archived is None  # new columns added; the copied name column is dropped
+    from sqlalchemy import inspect
+
+    assert "label" not in {c["name"] for c in inspect(db.engine).get_columns("classes")}
 
 
 class TestCopy:
@@ -246,7 +259,7 @@ class TestCopy:
 
     def test_only_between_your_own_classes_and_valid_requests(self, client, tokens, app):
         t, one, _ = self.two_classes(client, tokens)
-        other = auth(issue_token(app.state.db, "teacher", "T002"))
+        other = auth(other_school_teacher(app))
         client.post(f"{API}/classes", json={"code": "7X"}, headers=other)
         assert client.post(f"{API}/classes/7X/activities-copy", json={"fromClass": "9B-DT"}, headers=other).status_code == 404  # not their source
         assert self.copy(client, t, into="7X").status_code == 404  # not their target

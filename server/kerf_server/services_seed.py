@@ -25,22 +25,16 @@ def seed(db: Database, settings: Settings) -> None:
     machine_dir = Path(settings.shared_dir) / "machine-profiles"
     with db.session() as s:
         if s.get(School, DEFAULT_SCHOOL) is None:
-            s.add(School(id=DEFAULT_SCHOOL, name="Main school"))
+            s.add(School(id=DEFAULT_SCHOOL))
             s.flush()
         # data made before schools existed all belongs to the default school
         for model in (SchoolClass, Job, MachineRow):
             s.execute(update(model).where(model.school_id.is_(None)).values(school_id=DEFAULT_SCHOOL))
         s.execute(update(Token).where(Token.school_id.is_(None), Token.role != "platform").values(school_id=DEFAULT_SCHOOL))
         seed_presets(s, DEFAULT_SCHOOL)
-        from .services_schools import ensure_codes
-
-        ensure_codes(s)
         from .services_classes import ensure_members
 
         ensure_members(s)
-        from .services_terms import ensure_terms
-
-        ensure_terms(s)
         if machine_dir.exists():
             for f in sorted(machine_dir.glob("*.json")):
                 m = json.loads(f.read_text())

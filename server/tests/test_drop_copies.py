@@ -17,7 +17,7 @@ def world(tmp_path) -> Database:
     db.create_all()
     seed(db, cfg)
     with db.session() as s:
-        s.add(SchoolClass(code="9B", school_id="main", teacher_id="st-abc", join_code="9B"))
+        s.add(SchoolClass(code="9B", school_id="main"))
         s.flush()
         s.add(StaffAccount(person_id="st-abc", school_id="main", email="teacher@westfield.example", role="teacher"))
         s.add(Pupil(pupil_id="P001", class_code="9B", pin_hash="x"))
@@ -55,6 +55,5 @@ def test_apply_drops_the_copies_and_keeps_the_work(tmp_path):
     with db.session() as s:
         assert s.get(Pupil, "P001") is None and not s.scalars(select(StaffAccount)).all() and not s.scalars(select(GroupMember)).all()
         assert [i.provider for i in s.scalars(select(Identity))] == ["ums"]
-        assert s.get(School, "main").code is None
         assert s.get(Job, "job-1") is not None  # the work stays
         assert s.scalars(select(AuditEvent).where(AuditEvent.action == "copies_dropped")).first() is not None

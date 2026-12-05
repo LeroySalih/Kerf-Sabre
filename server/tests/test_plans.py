@@ -1,5 +1,5 @@
-"""Free and paid schools (docs/ACCOUNTS.md): a free school has the free tools only; the paid service answers 403 paid_feature.
-Schools have a short school code. Only Kerf's site admins see all schools and set plans."""
+"""Free and paid schools: the plan is UMS's (entitlements, held in memory). A free school has the free tools only; the paid service
+answers 403 paid_feature. Only Kerf's site admins see all schools; nobody sets plans in Kerf."""
 from __future__ import annotations
 
 import pytest
@@ -10,24 +10,44 @@ from .conftest import auth
 from .test_jobs import job_doc
 
 API = "/api/v1"
+GROUP = "22222222-2222-2222-2222-222222222222"
 
 
 @pytest.fixture()
 def free(client, app):
     db = app.state.db
     root = auth(issue_token(db, "platform", "root"))
-    r = client.post(f"{API}/schools", json={"id": "westfield-high", "name": "Westfield High"}, headers=root)
+    from kerf_server.services_terms import hold_ums_plan
+
+    hold_ums_plan(GROUP, {"subscription": {"tier": "free"}})  # what UMS said at a sign-in
+    r = client.post(f"{API}/schools", json={"id": "westfield-high", "umsGroupId": GROUP}, headers=root)
     assert r.status_code == 201 and r.json()["plan"] == "free"
     t = {r_: auth(issue_token(db, r_, f"{r_}-wf", school="westfield-high")) for r_ in ("pupil", "teacher", "admin", "station")}
     return {"root": root, "doc": r.json(), **t}
 
 
-class TestSchoolCodes:
-    def test_every_school_has_a_short_code_and_they_differ(self, client, tokens, free):
-        main = client.get(f"{API}/school", headers=auth(tokens["teacher"])).json()
-        assert len(main["code"]) == 5 and main["plan"] == "paid"  # a school from before plans counts as paid
-        assert free["doc"]["code"] and free["doc"]["code"] != main["code"]
-        assert not set(main["code"]) & set("0O1IL5S2Z8B")
+@pytest.fixture()
+def free_dev(client, app, monkeypatch):
+    """A free school whose groups are Kerf's own (development mode, not linked to UMS), for the group limits."""
+    db = app.state.db
+    root = auth(issue_token(db, "platform", "root"))
+    assert client.post(f"{API}/schools", json={"id": "westfield-high"}, headers=root).status_code == 201
+    from kerf_server import services_terms
+
+    real = services_terms._plan
+    monkeypatch.setattr(services_terms, "_plan", lambda row: {"tier": "free", "features": {}, "limits": {}}
+                        if row is not None and row.id == "westfield-high" else real(row))
+    t = {r_: auth(issue_token(db, r_, f"{r_}-wf", school="westfield-high")) for r_ in ("pupil", "teacher", "admin", "station")}
+    return {"root": root, **t}
+
+
+class TestPlanFromUms:
+    def test_a_school_not_in_ums_has_everything_and_ums_features_win(self, client, tokens, free):
+        from kerf_server.services_terms import hold_ums_plan
+
+        assert client.get(f"{API}/school", headers=auth(tokens["teacher"])).json()["plan"] == "paid"  # a development school
+        hold_ums_plan(GROUP, {"subscription": {"tier": "free"}, "features": {"activities": True}})
+        assert client.get(f"{API}/school/terms", headers=free["teacher"]).json()["features"] == {"laser": False, "activities": True}
 
 
 class TestFreeSchool:
@@ -35,7 +55,9 @@ class TestFreeSchool:
         assert client.post(f"{API}/jobs", json=job_doc(pupil="pupil-wf"), headers=free["pupil"]).status_code == 201  # save a draft
         assert client.get(f"{API}/presets", headers=free["pupil"]).status_code == 200
         assert client.get(f"{API}/jobs", headers=free["teacher"]).status_code == 200
-        assert client.post(f"{API}/classes", json={"code": "WF7"}, headers=free["teacher"]).status_code == 201
+
+    def test_a_free_development_school_can_make_groups(self, client, free_dev):
+        assert client.post(f"{API}/classes", json={"code": "WF7"}, headers=free_dev["teacher"]).status_code == 201
 
     @pytest.mark.parametrize("method,path,who", [
         ("get", "/queue", "pupil"), ("get", "/stations", "teacher"), ("get", "/cutter/kinds", "admin"),
@@ -64,14 +86,14 @@ class TestFreeSchool:
 
 
 class TestPlatform:
-    def test_the_site_admin_sets_the_plan_and_the_paid_service_opens(self, client, free):
-        r = client.patch(f"{API}/schools/westfield-high", json={"plan": "paid"}, headers=free["root"])
-        assert r.status_code == 200 and r.json()["plan"] == "paid"
+    def test_the_plan_follows_ums_and_kerf_cannot_set_it(self, client, free):
+        from kerf_server.services_terms import hold_ums_plan
+
+        hold_ums_plan(GROUP, {"subscription": {"tier": "paid"}})
         assert client.get(f"{API}/queue", headers=free["pupil"]).status_code == 200
-        assert client.patch(f"{API}/schools/westfield-high", json={"plan": "gold"}, headers=free["root"]).status_code == 422
+        assert client.patch(f"{API}/schools/westfield-high", json={"plan": "free"}, headers=free["root"]).status_code in (404, 405)
 
     def test_school_admins_are_not_site_admins(self, client, free, tokens):
         for who in (free["admin"], auth(tokens["teacher"])):
             assert client.get(f"{API}/schools", headers=who).status_code == 403
-            assert client.patch(f"{API}/schools/westfield-high", json={"plan": "paid"}, headers=who).status_code == 403
-        assert any(s["id"] == "westfield-high" and s["code"] for s in client.get(f"{API}/schools", headers=free["root"]).json())
+        assert any(s["id"] == "westfield-high" and s["umsGroupId"] == GROUP for s in client.get(f"{API}/schools", headers=free["root"]).json())

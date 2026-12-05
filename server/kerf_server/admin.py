@@ -24,7 +24,7 @@ def _db() -> tuple[Database, Settings]:
     s = Settings.from_env()
     s.data_dir.mkdir(parents=True, exist_ok=True)
     db = Database(s.db_url)
-    db.create_all()
+    db.create_all(strict=s.auth_mode != "pins")
     seed(db, s)
     return db, s
 
@@ -41,7 +41,7 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("init-db", help="create the tables and load the placeholder presets and machines")
     cs = sub.add_parser("create-school", help="create a school (with an optional first admin, whose token is printed once)")
     cs.add_argument("--id", required=True, help="lower-case letters, digits and -, e.g. westfield-high")
-    cs.add_argument("--name", required=True)
+    cs.add_argument("--group", help="its UMS school group id (schools normally appear by themselves at their staff's first sign-in)")
     cs.add_argument("--admin", help="ID of the school's first admin")
     sub.add_parser("list-schools", help="list the schools")
     t = sub.add_parser("create-token", help="issue a token for a pupil, teacher, school admin, station or the platform owner")
@@ -54,7 +54,6 @@ def main(argv: list[str] | None = None) -> int:
     ip.add_argument("--out", help="write pupilId,token to this file instead of the screen")
     cc = sub.add_parser("create-class", help="create a class that pupils log in through")
     cc.add_argument("--code", required=True, help="e.g. 9B-DT")
-    cc.add_argument("--label", help="a note for teachers, e.g. 'Y9 set 2' (not a name)")
     cc.add_argument("--school", default=DEFAULT_SCHOOL)
     ap_ = sub.add_parser("add-pupils", help="add pupil IDs to a class and print a PIN for each new one")
     ap_.add_argument("--class", dest="class_code", required=True)
@@ -93,7 +92,7 @@ def main(argv: list[str] | None = None) -> int:
         print("Database ready.")
     elif args.cmd == "create-school":
         with db.session() as s_:
-            school = ss.create_school(s_, args.id, args.name)
+            school = ss.create_school(s_, args.id, args.group)
         print(f"Created school {school.id}.", file=sys.stderr)
         if args.admin:
             _stored_tokens_only(cfg, "admin")
@@ -101,7 +100,7 @@ def main(argv: list[str] | None = None) -> int:
     elif args.cmd == "list-schools":
         with db.session() as s_:
             for row in ss.list_schools(s_):
-                print(f"{row['id']:20} {row['name']}")
+                print(f"{row['id']:20} {row['umsGroupId'] or '(not linked to UMS)'}")
     elif args.cmd == "create-token":
         _stored_tokens_only(cfg, args.role)
         print(issue_token(db, args.role, args.id, args.label, args.school))
@@ -121,7 +120,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Wrote {len(rows)} tokens to {args.out}. Hand them out, then delete the file.")
     elif args.cmd == "create-class":
         with db.session() as s_:
-            c = sc.create_class(s_, args.code, args.label, school=args.school)
+            c = sc.create_class(s_, args.code, None, school=args.school)
             print(f"Created class {c.code}.")
     elif args.cmd == "add-pupils":
         with (sys.stdin if args.file == "-" else open(args.file, newline="")) as f:

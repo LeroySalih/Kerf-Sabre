@@ -2,13 +2,13 @@
 
 A school is the wall between organisations: classes, pupils, activities, files, lasers, the queue and materials all
 belong to one school, and nobody in it can see or change another school's. The platform role (the person running the
-server) creates schools and their first admin, and sees nothing inside a school.
+server) sees the list of schools and nothing inside one. Schools appear when a UMS school's staff first sign in; their names and
+plans stay in UMS.
 """
 from __future__ import annotations
 
 
 import re
-import secrets
 import unicodedata
 
 from sqlalchemy import select
@@ -21,10 +21,8 @@ from .security import ROLES, issue_token
 from .services_seed import seed_presets
 
 SCHOOL_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
-PLANS = ("free", "paid")
-#: Letters and digits that cannot be mistaken for one another when read off a card or a board (no 0/O, 1/I/L, 5/S, 2/Z, 8/B).
+#: Letters and digits that cannot be mistaken for one another when read off a board (no 0/O, 1/I/L, 5/S, 2/Z, 8/B): Kerf's group codes.
 CODE_ALPHABET = "ACDEFGHJKMNPQRTUVWXY34679"
-CODE_LENGTH = 5
 STAFF_ROLES = ("admin", "teacher", "station")
 
 
@@ -34,8 +32,10 @@ def auto_approve_on(s: Session, school_id: str | None, default: bool) -> bool:
 
 
 def plan_of(row: School | None) -> str:
-    """A school made before plans existed (NULL) counts as paid."""
-    return "paid" if row is None or row.plan is None else row.plan
+    """free or paid, from UMS (services_terms)."""
+    from . import services_terms as terms
+
+    return terms.plan_name(row)
 
 
 def is_paid(s: Session, school_id: str | None) -> bool:
@@ -58,76 +58,26 @@ def check_limit(s: Session, school_id: str | None, limit: str, current: int, add
     terms.check_limit(s, school_id, limit, current, adding)
 
 
-def new_school_code(s: Session) -> str:
-    """A short school code, unique across Kerf: what a pupil types with their group code, pupil ID and password."""
-    for _ in range(100):
-        code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(CODE_LENGTH))
-        if s.scalar(select(School).where(School.code == code)) is None:
-            return code
-    raise ApiError(500, "error", "Could not make a school code. Try again.")
-
-
-def ensure_codes(s: Session) -> None:
-    """Every school has a school code (schools made before codes existed get one)."""
-    for row in s.scalars(select(School).where(School.code.is_(None))):
-        row.code = new_school_code(s)
-        s.flush()
-
-
 def school_doc(s: School, default_auto_approve: bool = True) -> dict:
-    return {"id": s.id, "name": s.name, "code": s.code, "plan": plan_of(s), "createdAt": iso(s.created_at),
+    """`name` is the UMS school's, read live (None until Kerf has seen it since the server started)."""
+    from .ums_live import school_name
+
+    return {"id": s.id, "name": school_name(s), "plan": plan_of(s), "umsGroupId": s.ums_group_id, "createdAt": iso(s.created_at),
             "autoApprove": default_auto_approve if s.auto_approve is None else bool(s.auto_approve)}
-
-
-def set_plan(s: Session, school_id: str, plan: str) -> School:
-    if plan not in PLANS:
-        raise ApiError(422, "invalid", "plan is free or paid.")
-    row = s.get(School, school_id)
-    if row is None:
-        raise ApiError(404, "not_found", f"There is no school '{school_id}'.")
-    row.plan = plan
-    if plan == "free" and row.terms is None:
-        from . import services_terms as terms
-
-        row.terms = terms.snapshot(terms.get_default(s))
-    return row
 
 
 def list_schools(s: Session) -> list[dict]:
     return [school_doc(x) for x in s.scalars(select(School).order_by(School.id))]
 
 
-NAME_MAX = 128
-
-
-def clean_school_name(raw: object) -> str:
-    """A school's display name: trimmed, 1 to 128 characters, no control characters (else 422 invalid). The school ID and code never change with it."""
-    if raw is not None and not isinstance(raw, str):
-        raise ApiError(422, "invalid", "The school's name is text.")
-    name = (raw or "").strip()
-    if not name:
-        raise ApiError(422, "invalid", "Give the school a name.")
-    if not name.isprintable():
-        raise ApiError(422, "invalid", "The school's name cannot have line breaks or other control characters.")
-    if len(name) > NAME_MAX:
-        raise ApiError(422, "invalid", f"The school's name can be up to {NAME_MAX} characters.")
-    return name
-
-
-def create_school(s: Session, school_id: str, name: str, plan: str = "free") -> School:
+def create_school(s: Session, school_id: str, group_id: str | None = None) -> School:
+    """A Kerf school for a UMS school group (made on its first staff sign-in), or, on a development server, on its own."""
     school_id = (school_id or "").strip().lower()
     if not SCHOOL_ID_RE.match(school_id):
         raise ApiError(422, "invalid", "A school ID is lower-case letters, digits and - (up to 32), e.g. westfield-high.")
-    if not (name or "").strip():
-        raise ApiError(422, "invalid", "Give the school a name.")
     if s.get(School, school_id) is not None:
         raise ApiError(409, "conflict", f"There is already a school '{school_id}'.")
-    if plan not in PLANS:
-        raise ApiError(422, "invalid", "plan is free or paid.")
-    from . import services_terms as terms
-
-    school = School(id=school_id, name=name.strip()[:128], plan=plan, code=new_school_code(s),
-                    terms=terms.snapshot(terms.get_default(s)) if plan == "free" else None)  # a copy: later default changes leave it alone
+    school = School(id=school_id, ums_group_id=group_id)
     s.add(school)
     s.flush()
     seed_presets(s, school_id)

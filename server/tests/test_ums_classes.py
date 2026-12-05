@@ -300,9 +300,9 @@ def world(tmp_path) -> Database:
     seed(db, cfg)
     with db.session() as s:
         s.get(School, "main").ums_group_id = GROUP
-        s.add_all([SchoolClass(code="26-8D-DT", school_id="main", source="dino", source_id="26-8D-DT", teacher_id=TEACHER, label="8D"),
-                   SchoolClass(code="9B", school_id="main", teacher_id="st-x", join_code="JOIN9B", require_approval=False, laser=True),
-                   SchoolClass(code="LOST", school_id="main", label="Nobody knows")])
+        s.add_all([SchoolClass(code="26-8D-DT", school_id="main", source="dino", source_id="26-8D-DT"),
+                   SchoolClass(code="9B", school_id="main", require_approval=False, laser=True),
+                   SchoolClass(code="LOST", school_id="main")])
         s.flush()
         s.add(Pupil(pupil_id="P1", class_code="9B", pin_hash="x"))
         s.flush()
@@ -327,13 +327,13 @@ def test_apply_links_keeps_activities_and_settings_and_is_rerunnable(tmp_path):
     link_classes(db, "main", io.StringIO(MAP), [("LOST", C3)], apply=True, out=lambda _: None)
     with db.session() as s:
         nine = s.get(SchoolClass, "9B")
-        assert (nine.source, nine.source_id, nine.label, nine.join_code, nine.teacher_id) == ("ums", C2, "9B Design", None, None)
+        assert (nine.source, nine.source_id) == ("ums", C2)
         assert nine.require_approval is False and nine.laser is True and s.get(Activity, "act-1").class_code == "9B"
         assert s.get(SchoolClass, "26-8D-DT").source_id == C1 and s.get(SchoolClass, "LOST").source_id == C3
         assert not s.scalars(select(GroupMember)).all()
         assert s.scalar(select(JoinRequest)).status == "declined"
         ev = s.scalar(select(AuditEvent).where(AuditEvent.subject_id == "26-8D-DT"))
-        assert ev.detail["from_source"] == "dino" and ev.detail["from_source_id"] == "26-8D-DT" and ev.detail["from_teacher"] == TEACHER
+        assert ev.detail["from_source"] == "dino" and ev.detail["from_source_id"] == "26-8D-DT"
     again = link_classes(db, "main", io.StringIO(MAP), apply=True, out=lambda _: None)
     assert not again.links and not again.unmatched and again.done_before == 3
 

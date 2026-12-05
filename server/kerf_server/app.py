@@ -59,7 +59,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        db.create_all()
+        db.create_all(strict=settings.auth_mode != "pins")
         seed(db, settings)
         yield
         app.state.hub.close()
@@ -72,6 +72,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     from .ums import Ums
 
     app.state.ums = Ums(settings) if settings.ums_enabled else None
+    if app.state.ums is not None:  # a school's plan after a restart, read through one of its signed-in people's sessions
+        from . import services_terms
+        from .services_ums import plan_fetcher
+
+        services_terms.FETCH = plan_fetcher(db, app.state.ums)
     from .services_umsclasses import Rosters
 
     app.state.rosters = Rosters(db, app.state.ums) if app.state.ums is not None else None  # classes and rosters from UMS

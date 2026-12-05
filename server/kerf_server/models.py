@@ -14,24 +14,13 @@ DEFAULT_SCHOOL = "main"  # the school that databases made before schools existed
 
 
 class School(Base):
-    """A school. Everything else (classes, pupils, activities, files, lasers, materials) belongs to exactly one school."""
+    """A school: one UMS school group (`ums_group_id`). Everything else (classes, activities, files, lasers, materials) belongs to
+    exactly one school. Its name and plan are UMS's: read live and held in memory (`ums_live`, `services_terms`), never stored."""
 
     __tablename__ = "schools"
     id: Mapped[str] = mapped_column(String(32), primary_key=True)
-    name: Mapped[str] = mapped_column(String(128))
     #: Files that arrive while this is on are approved at once (whatever a class says). NULL (a school made before this existed) takes `Settings.auto_approve_default`.
     auto_approve: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
-    #: "free" (the free tools) or "paid" (also the queue, lasers, Station pages, camera, activities, approval). Set by the site admin.
-    #: NULL: a school made before plans existed, which counts as paid.
-    plan: Mapped[str | None] = mapped_column(String(8), nullable=True)
-    #: The short code pupils type with their group code, pupil ID and password (unique across Kerf).
-    code: Mapped[str | None] = mapped_column(String(16), nullable=True, unique=True, index=True)
-    #: Which sign-in methods the school's admins have switched on, e.g. {"dino": true, "groupCode": true, "googleDomain": "..."}
-    #: (`services_signin`). NULL: a school from before per-school sign-in, which used DINO only.
-    sign_in: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
-    #: A free school's own terms (`services_terms`): a copy of Kerf's default terms made when it registered, edited only by
-    #: the site admin. NULL for a paid school (everything) or a free school from before terms (given a copy at start-up).
-    terms: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     #: The UMS group this school is (docs/AUTH-UMS.md). UMS sign-ins with this `grp` belong here; NULL: not linked to UMS.
     ums_group_id: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -217,7 +206,7 @@ class Counter(Base):
 
 
 class SchoolClass(Base):
-    """A class that pupils log in through. The label is a note for teachers (never a pupil name).
+    """A class. Its name, teacher and pupils are UMS's (read live); Kerf keeps its code, its own settings and its UMS class id.
 
     In a school linked to UMS (`School.ums_group_id`), classes and their pupils live in UMS, and a row here only links a UMS class
     (`source="ums"`, `source_id` = the UMS class id) to Kerf's own settings for it (approval, laser group, archived) and to its
@@ -226,15 +215,9 @@ class SchoolClass(Base):
 
     __tablename__ = "classes"
     code: Mapped[str] = mapped_column(String(32), primary_key=True)
-    label: Mapped[str | None] = mapped_column(String(128), nullable=True)
     school_id: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
-    #: The teacher who set the class up and looks after it. None: a shared class that every teacher may manage.
-    teacher_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     #: Must a teacher approve this class's files before they can be cut? NULL (a class made before this existed) counts as yes.
     require_approval: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=True)
-    #: The code pupils type to join or sign in through this group. Unique within the school; NULL means the same as `code`.
-    #: A teacher may change it later (`code` never changes: activities and files point at it).
-    join_code: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
     #: An archived group keeps its pupils, activities and files but is hidden, cannot be signed in through and does not count
     #: towards a free school's group limit.
     archived: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)

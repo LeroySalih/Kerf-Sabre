@@ -31,7 +31,7 @@ from .models import (Activity, ActivityWork, AuditEvent, Feedback, GcodeRow, Job
 audit = logging.getLogger("kerf.audit")
 
 #: Columns that are never exported: copies of UMS data (names) and anything about signing in.
-SKIP = {"label", "join_code", "teacher_id", "name_hash", "password_hash", "pin_hash", "token_hash"}
+SKIP = {"name_hash", "password_hash", "pin_hash", "token_hash"}
 
 
 def _plain(v: Any) -> Any:
@@ -105,7 +105,7 @@ def teacher_export(s: Session, who) -> bytes:
     if not who.is_teacher:
         raise ApiError(403, "forbidden", "This is for teachers.")
     classes = [c for c in s.scalars(select(SchoolClass).where(SchoolClass.school_id == who.school))
-               if (teaches(s, who, c) if is_ums_class(c) else (c.teacher_id in (None, who.id) or who.is_admin))]
+               if (teaches(s, who, c) if is_ums_class(c) else True)]
     codes = [c.code for c in classes]
     acts = list(s.scalars(select(Activity).where(Activity.class_code.in_(codes)))) if codes else []
     aids = [a.id for a in acts]

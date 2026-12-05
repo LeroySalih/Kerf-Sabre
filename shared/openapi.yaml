@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Kerf API
-  version: 0.2.55
+  version: 0.2.56
   description: |
     Contract between Kerf Editor, Kerf Server and Kerf Cutter. Versioned with the JSON schemas in this folder.
     Units mm, bed space Y-up. Pupils are identified by pupil ID only, never name. Uploaded file names are never stored.
@@ -191,91 +191,53 @@ paths:
       responses:
         "204": {description: "Done (ids Kerf is not holding for this session are ignored)"}
         "401": {description: "Not a UMS session"}
-  /schools/{schoolId}:
-    patch:
-      summary: Site admin (Platform). Set a school's plan (free or paid) or rename it.
-      parameters:
-        - {name: schoolId, in: path, required: true, schema: {type: string}}
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                plan: {enum: [free, paid]}
-                name: {type: string}
-      responses:
-        "200": {description: The school (id, name, code, plan, createdAt, autoApprove)}
   /schools:
     get:
-      summary: Site admin (Platform). All schools, with code and plan
+      summary: "Site admin (Platform). All schools: id, name (from the school account, null until someone of the school has signed in since Kerf started), umsGroupId, plan, createdAt (shared 0.2.56: no code)"
       responses:
         "200": {description: OK}
     post:
-      summary: Platform. Create a school (and, if `adminId` is given, its first admin, whose token is returned once). The school starts with the placeholder materials.
+      summary: "Platform. Create a school for a UMS school group (schools normally appear by themselves at their staff's first sign-in). `adminId` (development servers only) also makes its first admin, whose token is returned once. The school starts with the placeholder materials. Its name and plan are read from the school account (shared 0.2.56)."
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [id, name]
+              required: [id]
               properties:
                 id: {type: string, description: "Lower-case letters, digits and - (up to 32)"}
-                name: {type: string}
-                adminId: {type: string}
+                umsGroupId: {type: string, description: "The school's UMS group id"}
+                adminId: {type: string, description: "Development servers only (422 with the school account)"}
       responses:
         "201": {description: Created}
         "409": {description: That school exists}
-  /platform/terms:
-    get:
-      summary: Site admin. Kerf's default terms, copied to each new free school when it registers (later changes leave existing schools alone)
-      responses:
-        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Terms"}}}}
-    put:
-      summary: Site admin. Replace the default terms (grants last `months` from registration). 422 with the reason if anything is wrong
-      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/Terms"}}}}
-      responses:
-        "200": {description: Saved, content: {application/json: {schema: {$ref: "#/components/schemas/Terms"}}}}
-  /schools/{schoolId}/terms:
-    parameters:
-      - {name: schoolId, in: path, required: true, schema: {type: string}}
-    get:
-      summary: Site admin. One school's own terms (null for a paid school) and what they give it now
-      responses:
-        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/SchoolTerms"}}}}
-    put:
-      summary: Site admin. Replace one school's terms (grants have from and until dates)
-      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/Terms"}}}}
-      responses:
-        "200": {description: Saved, content: {application/json: {schema: {$ref: "#/components/schemas/SchoolTerms"}}}}
   /school/terms:
     get:
-      summary: Teacher, admin. What the school's plan gives it now (features, limits, the extras running and when they end)
+      summary: "Teacher, admin. What the school account's plan gives the school now: {features, limits, paid} (shared 0.2.56: no grants)"
       responses:
         "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/TermsNow"}}}}
   /school:
     get:
-      summary: Admin or teacher. My school (id, name, autoApprove)
+      summary: "Admin or teacher. My school: {id, name, plan, umsGroupId, createdAt, autoApprove}. The name and plan are the school account's (shared 0.2.56)"
       responses:
         "200": {description: OK}
     patch:
-      summary: "Admin or teacher. Switch auto-approve on or off (while on, new files skip approval and go straight to the queue) and/or rename the school (school admins only, shared 0.2.47). Send at least one field; everything is checked before anything changes. Returns the school document."
+      summary: "Admin or teacher. Switch auto-approve on or off (while on, new files skip approval and go straight to the queue). The school's name is changed in the school account (shared 0.2.56: `name` answers 422). Returns the school document."
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              minProperties: 1
+              required: [autoApprove]
+              additionalProperties: false
               properties:
                 autoApprove: {type: boolean}
-                name: {type: string, minLength: 1, maxLength: 128, description: "School admins only (a teacher gets 403 forbidden). The display name: trimmed, 1 to 128 characters, no control characters (else 422 invalid). The school ID and school code do not change."}
       responses:
-        "200": {description: "The school: {id, name, code, plan, autoApprove, ...}"}
-        "403": {description: "forbidden: a teacher sent name, or the caller is not staff"}
-        "422": {description: "invalid: no field, autoApprove not true/false, or a bad name"}
+        "200": {description: "The school document"}
+        "403": {description: "forbidden: the caller is not staff"}
+        "422": {description: "invalid: autoApprove missing or not true/false, or another field sent"}
   /auth/profile:
     post:
       summary: Remember the caller's display name from DINO (userinfo) so staff of the school see it instead of an ID. Never an email; never logged. The answer has name null when DINO cannot say.
@@ -419,15 +381,14 @@ paths:
               type: object
               properties:
                 code: {type: string, description: "Letters, digits, - and _ (stored upper case). Leave it out and Kerf makes a 5-character code"}
-                joinCode: {type: string, description: "The code pupils type to join or sign in through the group, unique in the school. Defaults to the code"}
-                label: {type: string, description: "A note for teachers, e.g. Y9 set 2. Not a pupil name"}
+                label: {type: string, description: "A UMS school only: the class's name in the school account (never kept in Kerf). Kerf's own groups keep no name or note (shared 0.2.56)"}
                 requireApproval: {type: boolean, default: true, description: "true: a teacher approves each file before it can be cut. false: this class's files go straight into the queue"}
       responses:
         "201": {description: Created}
         "409": {description: "That code exists (`conflict`), or a free school has reached its group limit (`limit_reached`)"}
   /classes/{code}:
     put:
-      summary: Teacher (who looks after the class). Change the label (e.g. moving up a year), the join code, whether files need approval, or archive the group. Files already waiting are not affected.
+      summary: "Teacher (any teacher of the school, shared 0.2.56). Change whether files need approval, the laser group, or archive the group. Files already waiting are not affected. `label` or `joinCode` answers 409 ums_class for a UMS class and 422 otherwise: names and codes are the school account's."
       parameters:
         - {name: code, in: path, required: true, schema: {type: string}}
       requestBody:
@@ -437,9 +398,8 @@ paths:
             schema:
               type: object
               properties:
-                label: {type: string}
-                joinCode: {type: string, description: "Unique in the school (409 conflict); 409 dino_group for a group imported from DINO. The class code itself never changes"}
                 requireApproval: {type: boolean}
+                laser: {type: boolean}
                 archived: {type: boolean, description: "An archived group keeps its pupils and work but is hidden and cannot be signed in through. Bringing one back counts against a free school's group limit"}
       responses:
         "200":
@@ -1576,15 +1536,15 @@ components:
     ClassInfo:
       type: object
       required: [code, pupilCount]
-      description: "In a school linked to UMS, its classes come from UMS (shared 0.2.50): source ums, label = the UMS class name, pupilCount null, joinCode null, teacherId null. Only Kerf's own settings change here (requireApproval, archived, laser); the name and pupils are changed in UMS (409 ums_class)."
+      description: "In a school linked to UMS, its classes come from UMS (shared 0.2.50): source ums, label = the UMS class name, pupilCount null, joinCode null, teacherId null. Only Kerf's own settings change here (requireApproval, archived, laser); the name and pupils are changed in UMS (409 ums_class). Shared 0.2.56: Kerf keeps no names, notes, join codes or teachers of its own: label is the UMS class name (null for Kerf's own groups and while UMS has not been read since a restart), joinCode of a Kerf group is its code, teacherId and teacherName are null (every teacher of the school manages its groups)."
       properties:
         code: {type: string}
         label: {type: [string, "null"]}
-        teacherId: {type: [string, "null"], description: "The teacher who looks after the class; null for a shared class any teacher may manage"}
+        teacherId: {type: "null", description: "Always null (shared 0.2.56)"}
         pupilCount: {type: [integer, "null"], description: "Null for a UMS class (its roster is in UMS)"}
         requireApproval: {type: boolean, description: "Whether a teacher must approve this class's files before they can be cut. A pupil in several groups needs approval if any of their groups asks for it"}
-        joinCode: {type: [string, "null"], description: "What pupils type to join or sign in through the group (unique in the school; the code unless a teacher set another). Null for a group imported from DINO: its pupils come from DINO and nobody joins it by code"}
-        teacherName: {type: [string, "null"], description: "The teacher's name when Kerf has one (their DINO name from sign-in, or their staff account's name)"}
+        joinCode: {type: [string, "null"], description: "A Kerf group: its code (development servers' class login). A UMS class: its UMS join code, when UMS gives one"}
+        teacherName: {type: "null", description: "Always null (shared 0.2.56)"}
         archived: {type: boolean}
         joinLink: {type: [string, "null"], description: "A UMS class: the teacher's UMS link for pupils to join it (shared 0.2.53); joinCode is its UMS join code"}
         source: {enum: [manual, csv, dino, ums, google, microsoft], description: "Where the group came from. ums: a UMS class (shared 0.2.50). dino: imported from DINO before UMS, waiting to be linked to its UMS class (kerf-admin ums-classes)"}
@@ -1671,49 +1631,18 @@ components:
         siteAdmin: {type: boolean, description: "A Kerf site admin (the Platform site); separate from the school role."}
         plan: {type: [string, "null"], enum: [free, paid, null], description: "The school's plan; null for a session with no school."}
         schoolName: {type: [string, "null"]}
-        schoolCode: {type: [string, "null"]}
+        schoolCode: {type: "null", description: "Always null (shared 0.2.56: the school code is the school account's)"}
         name: {type: [string, "null"], description: "Staff only: their own name (from DINO or their staff account). Null for pupils"}
         method: {type: [string, "null"], enum: [dino, password, email, group, null], description: "How this session was made (shared 0.2.47): DINO, staff email + password, an emailed link (before passwords), a Pupil Card; null for a token issued by an administrator. The Admin site offers Change password for `password`"}
         features: {type: [object, "null"], description: "What the school's plan gives it now: {laser, activities}"}
         limits: {type: [object, "null"], description: "The school's limits now (null values: no limit)"}
         dataState: {enum: [active, none, read_only], description: "The school's data agreement in UMS (shared 0.2.51; enforced from 0.2.52: every write is 403 school_read_only in read_only, except /auth/*, PUT /workspace, POST /dxf/cleanup and exports; pupil features are 403 school_agreement_required in none). active (a pilot counts as active; also every non-UMS sign-in); none: not signed yet, staff may set up but pupil features are off; read_only: the agreement ended, nothing can be changed but work can be read and downloaded"}
-    Terms:
-      type: object
-      properties:
-        features: {type: object, properties: {laser: {type: boolean}, activities: {type: boolean}}}
-        limits:
-          type: object
-          description: "null: no limit"
-          properties:
-            groupsPerSchool: {type: [integer, "null"]}
-            pupilsPerGroup: {type: [integer, "null"]}
-            filesPerPupil: {type: [integer, "null"]}
-            laserGroups: {type: [integer, "null"], description: "How many groups may send to the laser (a school admin picks them); null: every group"}
-        grants:
-          type: array
-          maxItems: 20
-          items:
-            type: object
-            properties:
-              label: {type: string}
-              months: {type: integer, minimum: 1, maximum: 120, description: "Default terms only: how long it lasts from registration"}
-              from: {type: [string, "null"], format: date-time, description: "A school's terms only; null: from the start"}
-              until: {type: [string, "null"], format: date-time, description: "A school's terms only; null: for good"}
-              features: {type: object, description: "Turned on while the grant runs"}
-              limits: {type: object, description: "Raised while the grant runs (the more generous wins; null: no limit)"}
     TermsNow:
       type: object
       properties:
         features: {type: object, properties: {laser: {type: boolean}, activities: {type: boolean}}}
-        limits: {type: object}
-        grants: {type: array, items: {type: object, properties: {label: {type: string}, until: {type: [string, "null"]}}}}
+        limits: {type: object, description: "groupsPerSchool, pupilsPerGroup, filesPerPupil, laserGroups (null: no limit)"}
         paid: {type: boolean}
-    SchoolTerms:
-      type: object
-      properties:
-        plan: {enum: [free, paid]}
-        terms: {oneOf: [{$ref: "#/components/schemas/Terms"}, {type: "null"}]}
-        now: {$ref: "#/components/schemas/TermsNow"}
     LogLevel:
       type: string
       enum: [DEBUG, INFO, WARNING, ERROR]

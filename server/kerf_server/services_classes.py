@@ -195,9 +195,7 @@ def join_code_of(c: SchoolClass) -> str | None:
 def class_info(s: Session, c: SchoolClass, pupil_count: int, join_requests: int | None = None) -> dict:
     """`join_requests`: pupils waiting to join (counted here when not given)."""
     if join_requests is None:
-        from .services_joinrequests import pending_count
-
-        join_requests = pending_count(s, c)
+        join_requests = 0  # Kerf's own groups take no join requests any more (pupils join classes in the school account)
     return {"code": c.code, "joinCode": join_code_of(c), "label": c.label, "teacherId": c.teacher_id,
             "teacherName": people.staff_name(s, c.school_id, c.teacher_id), "pupilCount": pupil_count,
             "requireApproval": c.require_approval is not False, "archived": bool(c.archived), "source": c.source or "manual", "laser": bool(c.laser),
@@ -530,34 +528,3 @@ def login(s: Session, cfg: Settings, throttle: IpThrottle, ip: str, class_code: 
     return _password_login(s, cfg, throttle, ip, row, code, pin, None)
 
 
-GROUP_BAD = "That school code, group code, pupil ID or password is not right. Check your Pupil Card."
-
-
-def group_login(s: Session, cfg: Settings, throttle: IpThrottle, ip: str, school_code: str, group_code: str, pupil_id: str, password: str) -> dict:
-    """Pupil Card sign-in: school code + group (join) code + pupil ID + two-word password -> a session token for this school
-    (`Token.method = "group"`, accepted alongside DINO). The school must have its Group code sign-in on."""
-    from .models import School
-    from .services_signin import allowed
-
-    if throttle.blocked(ip, cfg):
-        raise ApiError(429, "too_many_attempts", "Too many wrong tries from this computer. Wait a few minutes.")
-    sc = (school_code or "").strip().upper()
-    school = s.scalar(select(School).where(School.code == sc)) if sc else None
-    if school is not None and not allowed(s, school.id, "groupCode"):
-        raise ApiError(403, "sign_in_off", "Your school does not use Pupil Cards to sign in. Use your school's sign-in instead.")
-    jc, pid = norm_code(group_code or ""), (pupil_id or "").strip()
-    row = None
-    code = ""
-    if school is not None and jc and ID_RE.match(pid):
-        cls = next((c for c in s.scalars(select(SchoolClass).where(SchoolClass.school_id == school.id, SchoolClass.archived.is_not(True)))
-                    if join_code_of(c) == jc), None)
-        if cls is not None and in_group(s, cls.code, pid):
-            row, code = s.get(Pupil, pid), cls.code
-            if row is not None and row.archived_at is not None:
-                row = None
-    try:
-        return _password_login(s, cfg, throttle, ip, row, code, password, "group")
-    except ApiError as e:
-        if e.code == "bad_login":
-            raise ApiError(401, "bad_login", GROUP_BAD) from None
-        raise

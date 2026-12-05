@@ -120,7 +120,7 @@ def idp():
 @pytest.fixture()
 def ums_settings(tmp_path) -> Settings:
     return Settings.from_env(data_dir=tmp_path / "data", auth_mode="planner", dino_signin=False, sso_issuer="", ums_enabled=True,
-                             oidc_secret="test-secret", oidc_issuer=KC, ums_url=UMS, public_url=PUBLIC, resend_api_key="",
+                             oidc_secret="test-secret", oidc_issuer=KC, ums_url=UMS, public_url=PUBLIC,
                              auto_approve_default=False)
 
 

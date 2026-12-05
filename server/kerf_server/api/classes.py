@@ -23,6 +23,16 @@ def who_teacher(who: Principal) -> str | None:
     return None if who.is_admin else who.id
 
 
+NO_KERF_ACCOUNTS = ("Pupils sign in with the school account now, so Kerf makes no pupils, passwords or cards of its own. "
+                    "Add pupils to the class in the school account (or link this group to its class there).")
+
+
+def _kerf_accounts_only_in_development(request: Request) -> None:
+    """Kerf's own groups may still make pupils and passwords on a development server (`KERF_AUTH_MODE=pins`), never on a real one."""
+    if request.app.state.settings.auth_mode != "pins":
+        raise ApiError(409, "use_school_account", NO_KERF_ACCOUNTS)
+
+
 def _ums_class(s: Session, who: Principal, code: str) -> SchoolClass | None:
     """The UMS class behind this code if it is one (404 unless this person teaches it or is a school admin), else None."""
     c = s.get(SchoolClass, sc.norm_code(code))
@@ -36,9 +46,7 @@ def list_classes(request: Request, who: Principal = Depends(require("teacher")),
 
     In a school linked to UMS the classes come from UMS (`source: "ums"`, `pupilCount: null`), plus any of Kerf's own groups from
     before the link that have not been linked to a UMS class yet."""
-    from .. import services_joinrequests as jr
-
-    counts, waiting = sc.member_counts(s), jr.pending_counts(s, who.school)
+    counts = sc.member_counts(s)
     q = select(SchoolClass).where(SchoolClass.school_id == who.school, SchoolClass.source.is_distinct_from(uc.SOURCE)).order_by(SchoolClass.code)
     if not who.is_admin:
         q = q.where((SchoolClass.teacher_id == who.id) | SchoolClass.teacher_id.is_(None))
@@ -49,7 +57,7 @@ def list_classes(request: Request, who: Principal = Depends(require("teacher")),
     joins = uc.join_info(uc.rosters_of(request), who)
     out = []
     for c in sorted(rows, key=lambda c: c.code):
-        info = sc.class_info(s, c, None if uc.is_ums_class(c) else counts.get(c.code, 0), waiting.get(c.code, 0))
+        info = sc.class_info(s, c, None if uc.is_ums_class(c) else counts.get(c.code, 0), 0)
         if uc.is_ums_class(c):  # the teacher's UMS join code and link, for pupils to join the class in UMS
             j = joins.get(c.source_id or "", {})
             info.update(joinCode=j.get("join_code"), joinLink=j.get("join_link"), joinRequests=None)
@@ -72,6 +80,7 @@ def create_class(request: Request, body: dict[str, Any] = Body(...), who: Princi
         raise ApiError(422, "invalid", "requireApproval is true or false.")
     if uc.is_ums_school(s, who.school):  # made in UMS (POST /v1/classes) as this teacher, then linked here
         return uc.create_class(s, uc.rosters_of(request), who, _opt_text(body, "label") or _opt_text(body, "code"), req)
+    _kerf_accounts_only_in_development(request)
     c = sc.create_class(s, _opt_text(body, "code"), _opt_text(body, "label"), who.id, req, school=who.school, join_code=_opt_text(body, "joinCode"))
     return sc.class_info(s, c, 0)
 
@@ -120,6 +129,7 @@ def add_pupils(code: str, request: Request, body: dict[str, Any] = Body(...), wh
     ums = _ums_class(s, who, code)
     if ums is not None:  # new PIN pupils in UMS; their PINs come back once, for their cards
         return uc.add_pupils(s, uc.rosters_of(request), who, ums, entries or [], ids or [], generate)
+    _kerf_accounts_only_in_development(request)
     return sc.add_pupils(s, code, ids or [], who_teacher(who), who.school, entries=entries or [], generate=generate)
 
 
@@ -133,6 +143,7 @@ def new_passwords(code: str, request: Request, body: dict[str, Any] = Body(defau
     ums = _ums_class(s, who, code)
     if ums is not None:
         return uc.new_pins(s, uc.rosters_of(request), who, ums, ids)
+    _kerf_accounts_only_in_development(request)
     return sc.new_group_passwords(s, code, who_teacher(who), who.school, ids)
 
 
@@ -189,58 +200,32 @@ def reset_pin(pupil_id: str, request: Request, who: Principal = Depends(require(
             raise ApiError(409, "not_pin_pupil", "This pupil signs in with an email and password, not a PIN. They reset it themselves.")
         school_code, _, pupil_code = str(got.get("username") or "").partition(".")
         return {"pupilId": pupil_id, "password": got["pin"], "pin": got["pin"], "pupilCode": pupil_code or None, "schoolCode": school_code or None}
+    _kerf_accounts_only_in_development(request)
     password = sc.reset_pin(s, pupil_id, who_teacher(who), who.school)
     return {"pupilId": pupil_id, "password": password, "pin": password}
-
-
-# ---------------------------------------------------------------- pupils ask to join a group (shared 0.2.47)
-
-@router.post("/groups/join")
-def ask_to_join(body: dict[str, Any] = Body(...), who: Principal = Depends(require("pupil")), s: Session = Depends(get_session)):
-    """Pupils: ask to join a group of my school by its join code (`{groupCode}`). 201 a new request, 200 the one already waiting;
-    404 no such group in my school; 409 `already_member`. A teacher who manages the group approves or declines it."""
-    from .. import services_joinrequests as jr
-
-    doc, made = jr.ask(s, who, str(body.get("groupCode") or ""))
-    return JSONResponse(doc, status_code=201 if made else 200)
-
-
-@router.get("/me/join-requests")
-def my_join_requests(who: Principal = Depends(require("pupil")), s: Session = Depends(get_session)):
-    """Pupils: my requests to join groups (newest first), with the group's code and label and whether I am waiting, in or declined."""
-    from .. import services_joinrequests as jr
-
-    return jr.mine(s, who)
 
 
 @router.get("/classes/{code}/join-requests")
 def join_requests(code: str, request: Request, who: Principal = Depends(require("teacher")), s: Session = Depends(get_session)):
     """Teachers who manage the group (admins: every group of the school): pupils waiting to join it. A UMS class: the pupils waiting
     in UMS (`id` = their person_id, `displayName` read from UMS for this answer only)."""
-    from .. import services_joinrequests as jr
-
     ums = _ums_class(s, who, code)
     if ums is not None:
         return uc.join_requests(uc.rosters_of(request), who, ums)
-    return jr.for_group(s, code, who_teacher(who), who.school)
+    return []  # Kerf's own groups take no join requests: pupils join classes in the school account
 
 
 def _decide(code: str, request_id: str, approve: bool, request: Request, who: Principal, s: Session):
-    from .. import services_joinrequests as jr
-
     ums = _ums_class(s, who, code)
     if ums is not None:  # decided in UMS: the pupil joins (or not) the UMS class
         uc.need(uc.rosters_of(request)).decide_join(who, ums.source_id, request_id, approve)  # type: ignore[arg-type]
         return {"id": request_id, "pupilId": request_id, "status": "approved" if approve else "declined"}
-    if not request_id.isdigit():
-        raise ApiError(404, "not_found", "There is no such request for this group.")
-    return jr.decide(s, who, code, int(request_id), approve, who_teacher(who))
+    raise ApiError(404, "not_found", "There is no such request for this group.")
 
 
 @router.post("/classes/{code}/join-requests/{request_id}/approve")
 def approve_join(code: str, request_id: str, request: Request, who: Principal = Depends(require("teacher")), s: Session = Depends(get_session)):
-    """Add the pupil to the group (their account is made if Kerf has none; an archived pupil comes back). 409 `limit_reached` when full.
-    A UMS class: approved in UMS."""
+    """A UMS class: approve the pupil in UMS (Kerf's own groups take no join requests)."""
     return _decide(code, request_id, True, request, who, s)
 
 

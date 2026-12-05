@@ -6,8 +6,10 @@ server) creates schools and their first admin, and sees nothing inside a school.
 """
 from __future__ import annotations
 
+
 import re
 import secrets
+import unicodedata
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -122,11 +124,9 @@ def create_school(s: Session, school_id: str, name: str, plan: str = "free") -> 
         raise ApiError(409, "conflict", f"There is already a school '{school_id}'.")
     if plan not in PLANS:
         raise ApiError(422, "invalid", "plan is free or paid.")
-    from .services_signin import NEW_SCHOOL
-
     from . import services_terms as terms
 
-    school = School(id=school_id, name=name.strip()[:128], plan=plan, code=new_school_code(s), sign_in=dict(NEW_SCHOOL),
+    school = School(id=school_id, name=name.strip()[:128], plan=plan, code=new_school_code(s),
                     terms=terms.snapshot(terms.get_default(s)) if plan == "free" else None)  # a copy: later default changes leave it alone
     s.add(school)
     s.flush()
@@ -157,3 +157,17 @@ def revoke_staff(s: Session, school: str, subject_id: str) -> int:
     if n == 0:
         raise ApiError(404, "not_found", f"There is no teacher, admin or station '{subject_id}' in this school.")
     return n
+
+
+def school_id_for(s: Session, name: str) -> str:
+    """A school ID made from the name: lower case, dashes, at most 32 characters, unique (`-2`, `-3`... on a clash)."""
+    ascii_name = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode()
+    base = re.sub(r"[^a-z0-9]+", "-", ascii_name.lower()).strip("-")[:32].strip("-") or "school"
+    if s.get(School, base) is None:
+        return base
+    for n in range(2, 10_000):
+        tail = f"-{n}"
+        cand = base[: 32 - len(tail)].strip("-") + tail
+        if s.get(School, cand) is None:
+            return cand
+    raise ApiError(500, "error", "Could not make a school ID. Try again.")

@@ -6,9 +6,7 @@ import { btn, el, msg } from "../dom";
 import { ServerError, request, type Session } from "../server";
 import { pagesFor, platformPages, type Ctx, type Page } from "./pages";
 import { showAgreementBanner } from "../agreement";
-import { askForReset, cleanLinkFromAddress, endEmailSignIn, passwordSignIn, readLinkToken, restoreEmailSignIn, signInPageForLink } from "../emailsignin";
-import { checkForgot, checkSignIn, schoolChoices } from "../staffpassword";
-import { openChangePassword } from "./changepassword";
+import { cleanLinkFromAddress, endEmailSignIn, fetchUmsStart, readLinkToken, restoreEmailSignIn } from "../emailsignin";
 import { goToSignInPage, readSignInMeta, signInPageFor } from "../signinpage";
 import { Renewer, beginSignIn, cleanAddress, endSignIn, fetchAuthConfig, finishSignIn, readCallback, restoreSignIn, type Tokens } from "../sso";
 
@@ -39,50 +37,19 @@ function signInView(error = "", expired = false): void {
   const err = el("p", { class: "ad-err", role: "alert" }, error);
   const url = el("input", { type: "text", placeholder: "Leave blank unless told otherwise" });
   (url as HTMLInputElement).value = location.protocol.startsWith("http") && location.port !== "5173" ? location.origin : "";
-  const dino = el("button", { type: "submit", class: "on" }, "Sign in with DINO");
-  // staff with a Kerf account: school email + password (and "Forgot your password?", which emails a link to choose a new one)
-  const email = el("input", { type: "email", placeholder: "you@school.org", "aria-label": "Your school email address", autocomplete: "username" }) as HTMLInputElement;
-  const password = el("input", { type: "password", placeholder: "Password", "aria-label": "Your password", autocomplete: "current-password" }) as HTMLInputElement;
-  const sent = el("p", { class: "hint", role: "status" });
-  const schools = el("div", { class: "ad-email" });
-  const signIn = el("button", { type: "button" }, "Sign in with email and password");
-  const tryPassword = (school?: string) => void (async () => {
-    const problem = checkSignIn(email.value, password.value);
-    if (problem) { err.textContent = problem.message; (problem.field === "email" ? email : password).focus(); return; }
-    try {
-      const s = await passwordSignIn("admin", (url as HTMLInputElement).value, { email: email.value, password: password.value, ...(school ? { school } : {}) });
-      staffOnly(s); session = s; await shell();
-    } catch (e) {
-      const choices = schoolChoices(e);
-      if (choices) {
-        err.textContent = "";
-        schools.replaceChildren(el("p", { class: "hint" }, "You have accounts at more than one school. Choose one:"), ...choices.map((c) => btn(c.name, () => tryPassword(c.school))));
-        return;
-      }
-      err.textContent = msg(e); password.select();
-    }
-  })();
-  signIn.addEventListener("click", () => tryPassword());
-  password.addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); tryPassword(); } });
-  email.addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); password.focus(); } });
-  const forgot = el("button", { type: "button", class: "link" }, "Forgot your password?");
-  forgot.addEventListener("click", () => void (async () => {
-    const problem = checkForgot(email.value);
-    if (problem) { err.textContent = problem; email.focus(); return; }
-    try { sent.textContent = await askForReset((url as HTMLInputElement).value, email.value, "admin"); err.textContent = ""; } catch (e) { err.textContent = msg(e); }
-  })());
+  const go = el("button", { type: "submit", class: "on" }, "Sign in");
   const form = el("form", { class: "ad-card ad-signin" }, el("h1", {}, "Kerf Admin"),
-    el("p", { class: "hint" }, "Classes, pupils, activities, the queue and stations. Sign in with DINO, or with your school email and password."),
-    el("details", {}, el("summary", {}, "Server address"), url), err, dino,
-    el("div", { class: "ad-email" }, el("p", { class: "hint" }, "No DINO account? Your school admin invites you by email and you choose a password. Signed in with an emailed link before? Use Forgot your password? once."),
-      email, password, signIn, forgot, schools, sent),
+    el("p", { class: "hint" }, "Classes, pupils, activities, the queue and stations. Sign in with your school account."),
+    el("details", {}, el("summary", {}, "Server address"), url), err, go,
     el("a", { href: "/editor/" }, "Looking for the Editor?"));
   form.addEventListener("submit", (ev) => {
     ev.preventDefault();
     void (async () => {
       try {
+        const ums = await fetchUmsStart((url as HTMLInputElement).value);
+        if (ums) return location.assign(`${ums.startUrl}?app=admin`);
         const c = await fetchAuthConfig((url as HTMLInputElement).value);
-        if (!c.sso) throw new Error("Can't reach the server's DINO sign-in settings. Check the address and your network.");
+        if (!c.sso) throw new Error("Can't reach the school sign-in. Check the address and your network.");
         await beginSignIn("admin", (url as HTMLInputElement).value, c.sso, location, (u) => location.assign(u));
       } catch (e) { signInView(msg(e)); }
     })();
@@ -151,7 +118,7 @@ async function shell(): Promise<void> {
     el("span", { class: "who" }, whoText, whoName), el("span", { class: "spacer" }),
     ...(s.siteAdmin && s.role !== "platform" ? [btn(platform ? "My school" : "Kerf Platform", () => switchSite(platform ? "school" : "platform"))] : []),
     ...(s.role === "teacher" || s.role === "admin" ? [el("a", { class: "btnlink", href: "/editor/" }, "Editor")] : []),
-    ...(s.password ? [btn("Change password…", () => void openChangePassword(s))] : []), btn("Sign out", signOut));
+    btn("Sign out", signOut));
   root.replaceChildren(head, nav, main);
   let saved = "";
   try { saved = localStorage.getItem("kerf.admin.page") ?? ""; } catch { /* fine */ }
@@ -162,10 +129,7 @@ async function shell(): Promise<void> {
 /** Back from DINO (?code=&state=), or a reload of a tab signed in with DINO. */
 async function start(): Promise<void> {
   const link = readLinkToken(location.search);
-  if (link) { // an older invite or sign-in email opened here: the sign-in page asks for the password first
-    cleanLinkFromAddress();
-    return location.replace(signInPageForLink(link, "admin"));
-  }
+  if (link) cleanLinkFromAddress(); // an old Kerf invite or sign-in email: Kerf has no accounts of its own any more, so it is ignored
   if (!session) {
     const s = await restoreEmailSignIn("admin");
     if (s) { try { staffOnly(s); session = s; } catch (e) { void endEmailSignIn("admin", s); return signInView(msg(e)); } }

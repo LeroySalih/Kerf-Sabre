@@ -13,18 +13,10 @@
     <div id="gate" hidden>
       <form id="gate-form" class="gate-card">
         <h1>Kerf</h1>
-        <p>Sign in with your DINO account to see your files and send designs to the laser.</p>
+        <p>Sign in with your school account to see your files and send designs to the laser.</p>
         <details><summary>Server address</summary><input id="gate-url" type="text" placeholder="Leave blank unless your teacher says" /></details>
         <p id="gate-error" role="alert"></p>
-        <button type="submit" id="gate-sso" class="on">Sign in with DINO</button>
-        <details id="gate-email-box"><summary>Staff: sign in with your school email and password</summary>
-          <input id="gate-email" type="email" placeholder="you@school.org" autocomplete="username" aria-label="Your school email address" />
-          <input id="gate-password" type="password" placeholder="Password" autocomplete="current-password" aria-label="Your password" />
-          <button type="button" id="gate-email-send">Sign in</button>
-          <button type="button" id="gate-forgot" class="link">Forgot your password?</button>
-          <div id="gate-schools"></div>
-          <p id="gate-email-sent" class="hint" role="status"></p>
-        </details>
+        <button type="submit" id="gate-sso" class="on">Sign in</button>
         <button type="button" id="gate-offline" class="link">Work without signing in (nothing is saved to the server)</button>
       </form>
     </div>
@@ -78,7 +70,6 @@
             <div class="menu-list right" role="menu" hidden>
               <button role="menuitem" id="srv-files" title="Your files on the server and on this computer: open one, send it, or cancel it">My files&hellip;</button>
               <button role="menuitem" id="srv-activities" hidden title="Activities set by your teacher">Activities&hellip;</button>
-              <button role="menuitem" id="srv-join" hidden title="Ask to join a group with the code your teacher gave you">Join a group&hellip;</button>
               <a role="menuitem" id="srv-admin" class="btnlink" href="/admin/" hidden title="Classes, pupils, activities, the queue and lasers">Admin site</a>
               <hr />
               <button role="menuitem" id="srv-signin">Sign out</button>

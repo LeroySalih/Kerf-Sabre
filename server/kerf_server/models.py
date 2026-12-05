@@ -60,7 +60,7 @@ class Token(Base):
 class StaffAccount(Base):
     """A member of staff with Kerf's own account (email and password), invited by a school admin or made by registering a
     school. The email is their sign-in name and is used to check the address (invite, confirmation, forgot password): never
-    logged, never shown to pupils. The password is only ever stored as a scrypt hash (`services_staffpw`)."""
+    logged, never shown to pupils. The password is only ever stored as a scrypt hash (left from before sign-in moved to the school account; read only by ums-migrate)."""
 
     __tablename__ = "staff_accounts"
     person_id: Mapped[str] = mapped_column(String(64), primary_key=True)

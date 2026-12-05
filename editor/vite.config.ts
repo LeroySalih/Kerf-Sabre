@@ -37,10 +37,10 @@ const siteRoutes = (): Plugin => ({
 
 export default defineConfig({
   plugins: [siteIncludes(), siteRoutes()],
-  // The Editor (index.html, served at /editor/), the teacher/admin site (/admin/) and the public website (site/: /, /pricing, /sign-in, /register).
+  // The Editor (index.html, served at /editor/), the teacher/admin site (/admin/) and the public website (site/: /, /pricing, /sign-in).
   build: { rollupOptions: { input: {
     main: page("./index.html"), admin: page("./admin/index.html"),
-    site: page("./site/index.html"), pricing: page("./site/pricing.html"), signin: page("./site/sign-in.html"), register: page("./site/register.html"),
+    site: page("./site/index.html"), pricing: page("./site/pricing.html"), signin: page("./site/sign-in.html"),
   } } },
   // Machine profiles live in ../shared and are imported at build time.
   server: { fs: { allow: [".."] }, ...(serverUrl ? { proxy: { "/api": { target: serverUrl, changeOrigin: true } } } : {}) },

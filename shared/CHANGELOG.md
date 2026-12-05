@@ -2,6 +2,14 @@
 
 Schemas and the API contract are versioned together. Breaking change = major bump + migration note.
 
+## 0.2.55 - one sign-in: the school account (breaking for Kerf's own accounts)
+- Everyone signs in through the school account service (dino-ums): the sign-in page, the Editor and the Admin site have one "Sign in" button. Card or account is chosen on the school account's own page. Sign-up is the school account's: Kerf has no sign-up, password or account pages, buttons or links.
+- Removed: `POST /auth/staff/login`, `/auth/password/forgot`, `/auth/password/change`, `/auth/email/start`, `/auth/email/finish`, `/auth/register`, `/auth/register/finish`, `/auth/pupil` (Pupil Cards), `GET /staff/people`, `POST /staff/invite`, `DELETE /staff/people/{personId}`, `GET|PATCH /school/sign-in`, `POST /groups/join`, `GET /me/join-requests`; `adminEmail` on `POST /schools`; `email`, `password` and `registration` in `GET /auth/config`. `/register` redirects to `/sign-in`. Old emailed links are ignored.
+- Kerf's own groups take no join requests (`GET /classes/{code}/join-requests` is `[]`, deciding is `404`), and outside development servers (`KERF_AUTH_MODE=pins`) they make no classes, pupils, passwords or cards: `409 use_school_account`. UMS classes are unchanged.
+- A UMS school's Kerf appears when its staff first sign in (no `KERF_REGISTRATION` switch). `KERF_REGISTRATION`, `RESEND_API`, `KERF_EMAIL_FROM` and `KERF_ADMIN_EMAIL` are no longer read.
+- `kerf-admin ums-migrate` gains `--pair KERF_ID=PERSON_ID`, `--pairs file.csv` and `--export-unmatched DIR` (docs/AUTH-UMS.md).
+- `schemaVersion` constants, `info.version`, Editor documents moved to `0.2.55`.
+
 ## 0.2.54 - exports of Kerf's own work; deletion commands (additive)
 - `GET /exports/me` (anyone signed in: their files, hand-ins and feedback), `GET /exports/classes` (teacher: the classes they teach, with activities, hand-ins, feedback and the files made for them), `GET /exports/school` (school admin: everything Kerf holds for the school, including lasers and materials). Each is a zip of JSON (and G-code) keyed on UMS ids: no names, emails, PINs, passwords or sign-in data. Each export is an `audit_events` row (`action: export`, counts only). They work while the school is read-only.
 - `kerf-admin delete-person <person_id>` and `kerf-admin delete-school <group_id>`: dry run (counts) unless `--apply`; run when UMS has deleted the person or the school group (UMS sends no webhooks yet).

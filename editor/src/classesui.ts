@@ -1,6 +1,6 @@
-// Teacher: classes (groups) and their pupils. Pupils sign in with their school account or with their Pupil Card (school code + group
-// code + pupil ID + two-word password); the passwords are shown once, on printable cards (pupilcards.ts). In a school linked to UMS the
-// classes and their pupils come from the school account (source "ums"): teachers add pupils there by name and print cards with UMS PINs.
+// Teacher: classes (groups) and their pupils. Everyone signs in with the school account (dino-ums): its classes and pupils come from
+// there (source "ums"); teachers add PIN pupils by name and print cards with their UMS PINs (pupilcards.ts). Kerf's own groups from
+// before are shown read-only until they are linked to their UMS class: Kerf makes no pupils, passwords or cards of its own.
 import { openClassWork, type TeacherCallbacks } from "./activitiesui";
 import { btn, el, msg } from "./dom";
 import { infoDialog, openDialog } from "./dialog";
@@ -119,20 +119,20 @@ export function openClasses(session: Session, hooks: TeacherCallbacks, initialCo
           const v = await openDialog(`Name for ${p.pupilId}`, [{ key: "name", label: "Name (optional)", type: "text", value: p.displayName ?? "", hint: "Shown to staff and printed on the pupil's card. Leave blank for none." }], { ok: "Save" });
           if (v) await run(() => setPupilName(session, code, p.pupilId, String(v.name ?? "").trim()));
         })())]),
-        btn(ums ? "New PIN…" : "New password…", () => {
-          if (!confirm(`Make a new password for ${pupilLabel(p.pupilId, p.displayName)}? Their old one stops working and they are signed out. You can print a new card.`)) return;
+        ...(!ums ? [] : [btn("New PIN…", () => {
+          if (!confirm(`Make a new PIN for ${pupilLabel(p.pupilId, p.displayName)}? Their old one stops working and they are signed out. You can print a new card.`)) return;
           void run(async () => printCards(session, classes.find((c) => c.code === code), code, await newPasswords(session, code, [p.pupilId])));
-        }),
+        })]),
         ...(ums ? [btn("New password…", () => {
           if (!confirm(`Give ${p.displayName ?? p.pupilCode ?? p.pupilId} a temporary password? Their school account tells them at their next sign-in.`)) return;
           void run(async () => { const r = await resetPupilPassword(session, p.pupilId); await infoDialog("Temporary password", [`${p.displayName ?? p.pupilCode ?? p.pupilId}: ${r.temporaryPassword}`, "Give it to the pupil now: it is not shown again."]); });
         })] : [btn("Remove", () => { if (confirm(`Remove ${pupilLabel(p.pupilId, p.displayName)} from ${code}? If this is their last group they are archived: signed out, files kept.`)) void run(() => removePupil(session, code, p.pupilId)); }, "danger")])])));
     }
-    body.replaceChildren(list, el("div", { class: "krow" }, btn("‹ All classes", () => void run(async () => { open = null; })), btn("Activities and progress…", () => void openClassWork(session, code, hooks)), ...(fromDino ? [] : [btn("New passwords and cards…", () => {
+    body.replaceChildren(list, el("div", { class: "krow" }, btn("‹ All classes", () => void run(async () => { open = null; })), btn("Activities and progress…", () => void openClassWork(session, code, hooks)), ...(!ums ? [] : [btn("New PINs and cards…", () => {
       if (!open?.pupils.length) return;
-      if (!confirm(`Make new passwords for all ${open.pupils.length} pupils in ${code} and print their Pupil Cards? Their old passwords stop working and they are signed out.`)) return;
+      if (!confirm(`Make new PINs for all ${open.pupils.length} pupils in ${code} and print their cards? Their old PINs stop working and they are signed out.`)) return;
       void run(async () => printCards(session, classes.find((c) => c.code === code), code, await newPasswords(session, code)));
-    })]), ...(fromDino ? [] : [btn("Add pupils…", () => void (async () => {
+    })]), ...(!ums ? [] : [btn("Add pupils…", () => void (async () => {
       const want = await askPupils(code, ums);
       if (!want) return;
       await run(async () => {

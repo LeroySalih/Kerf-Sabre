@@ -155,11 +155,7 @@ def _principal(request: Request) -> Principal:
         if sso is None:
             raise ApiError(401, "unauthorized", "Sign-in with DINO is not turned on for this server.")
         p = sso.principal(token)
-        from .services_signin import allowed
-
         with request.app.state.db.session() as s:
-            if not p.site_admin and not allowed(s, p.school, "dino"):
-                raise ApiError(403, "sign_in_off", "Sign-in with DINO is switched off for this school. Ask your school's Kerf admin.")
             if p.role == "pupil":
                 from .services_classes import is_archived
 

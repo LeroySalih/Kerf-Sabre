@@ -220,10 +220,9 @@ def _apply_plan(s, school: School, plan: str | None) -> None:
 def _school_for(s, cfg: Settings, group_id: str, group_name: str, role: str, plan: str | None, app: str) -> School:
     row = s.scalar(select(School).where(School.ums_group_id == group_id))
     if row is None:
-        if role not in ("admin", "teacher") or not cfg.registration:
+        if role not in ("admin", "teacher"):  # a school's Kerf appears when its staff first sign in (UMS has checked the school)
             raise SignInProblem("Your school does not use Kerf yet. Ask a teacher or your school's admin to open Kerf first.", app)
-        from .services_registration import school_id_for
-        from .services_schools import clean_school_name, create_school
+        from .services_schools import clean_school_name, create_school, school_id_for
 
         name = clean_school_name(group_name or "My school")
         row = create_school(s, school_id_for(s, name), name, plan="free")

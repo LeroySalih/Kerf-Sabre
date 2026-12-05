@@ -2,7 +2,7 @@
 the teacher issues them on Pupil Cards, pupils do not choose or change them).
 
 397 short, child-friendly words make about 157,212 passwords. That is enough with the per-pupil lockout
-and the per-computer throttle in `services_classes.group_login`; the server stores only an scrypt hash, like the old PINs.
+and the per-computer throttle on the development class login; the server stores only an scrypt hash, like the old PINs.
 """
 from __future__ import annotations
 

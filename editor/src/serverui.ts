@@ -3,7 +3,6 @@
 import { confirmDialog, infoDialog, openDialog } from "./dialog";
 import { sizeText } from "./stationlogic";
 import { openMyActivities } from "./activitiesui";
-import { openJoinGroup } from "./joingroupui";
 import { closeStation, openStation, openStationPicker } from "./stationui";
 import { addLocal, listLocal, removeLocal, type LocalDraft } from "./localdrafts";
 import { leftovers } from "./sharedcomputer";
@@ -13,8 +12,7 @@ import { ANCHORS, buildJob, fromJobDimension, fromJobObjects, type Anchor, type 
 import { DEFAULT_ORIGIN, blankMeta, designName, fileKey, type ClosedFile, type FileMeta, type FileRef } from "./workspace";
 import { setPresets } from "./presets";
 import { showAgreementBanner } from "./agreement";
-import { askForReset, cleanLinkFromAddress, endEmailSignIn, passwordSignIn, readLinkToken, restoreEmailSignIn, signInPageForLink } from "./emailsignin";
-import { checkForgot, checkSignIn, schoolChoices } from "./staffpassword";
+import { cleanLinkFromAddress, endEmailSignIn, fetchUmsStart, readLinkToken, restoreEmailSignIn } from "./emailsignin";
 import { goToSignInPage, readSignInMeta, signInPageFor } from "./signinpage";
 import { Renewer, SsoError, beginSignIn, cleanAddress, endSignIn, fetchAuthConfig, finishSignIn, readCallback, restoreSignIn, type AuthConfig, type Tokens } from "./sso";
 import {
@@ -141,7 +139,6 @@ export function initServerUi(ctx: ServerUiContext): ServerUiHandle {
     }
     ($("srv-files") as HTMLButtonElement).hidden = false; // everyone signed in has files of their own (staff look at pupils' files on the Admin site)
     ($("srv-activities") as HTMLButtonElement).hidden = session?.role !== "pupil" || !hasActivities(session);
-    ($("srv-join") as HTMLButtonElement).hidden = session?.role !== "pupil"; // pupils ask to join another group; a teacher lets them in
     ($("srv-send") as HTMLButtonElement).hidden = !!session && !isPaid(session); // sending for cutting is the paid service; a free school saves and shares files
     const act = $("srv-activity") as HTMLElement;
     act.hidden = !(session?.role === "pupil" && activity);
@@ -237,7 +234,7 @@ export function initServerUi(ctx: ServerUiContext): ServerUiHandle {
     if (session.role === "pupil" && !restored) void files(true);
   }
 
-  /** The only way in is DINO. The sign-in page asks the server how to reach it. */
+  /** The only way in is the school account (dino-ums), through the server; DINO's own sign-in only while a server still has it on. */
   let authConfig: AuthConfig = { mode: "planner", sso: null };
 
   async function startDino(): Promise<void> {
@@ -245,6 +242,8 @@ export function initServerUi(ctx: ServerUiContext): ServerUiHandle {
     err.textContent = "";
     try {
       const base = (($("gate-url") as HTMLInputElement).value);
+      const ums = await fetchUmsStart(base);
+      if (ums) { location.assign(`${ums.startUrl}?app=editor`); return; }
       const c = authConfig.sso ? authConfig : await fetchAuthConfig(base);
       if (!c.sso) throw new SsoError("Can't reach the server's DINO sign-in settings. Check the address and your network.");
       authConfig = c;
@@ -598,37 +597,6 @@ export function initServerUi(ctx: ServerUiContext): ServerUiHandle {
     ev.preventDefault();
     void startDino();
   });
-  // staff with a Kerf account: school email + password ("Forgot your password?" emails a link to choose a new one)
-  const gatePassword = (school?: string) => void (async () => {
-    const box = $("gate-email") as HTMLInputElement, pass = $("gate-password") as HTMLInputElement;
-    const bad = checkSignIn(box.value, pass.value);
-    if (bad) { $("gate-error").textContent = bad.message; (bad.field === "email" ? box : pass).focus(); return; }
-    try {
-      const s = await passwordSignIn("editor", ($("gate-url") as HTMLInputElement).value, { email: box.value, password: pass.value, ...(school ? { school } : {}) });
-      pass.value = "";
-      $("gate-schools").replaceChildren();
-      $("gate-error").textContent = "";
-      await signedIn(s);
-    } catch (e) {
-      const choices = schoolChoices(e);
-      if (choices) {
-        $("gate-error").textContent = "You have accounts at more than one school. Choose one:";
-        $("gate-schools").replaceChildren(...choices.map((c) => { const b = document.createElement("button"); b.type = "button"; b.textContent = c.name; b.addEventListener("click", () => gatePassword(c.school)); return b; }));
-        return;
-      }
-      $("gate-error").textContent = problem(e); pass.select();
-    }
-  })();
-  $("gate-email-send").addEventListener("click", () => gatePassword());
-  $("gate-forgot").addEventListener("click", () => void (async () => {
-    const box = $("gate-email") as HTMLInputElement;
-    const bad = checkForgot(box.value);
-    if (bad) { $("gate-error").textContent = bad; box.focus(); return; }
-    try { $("gate-email-sent").textContent = await askForReset(($("gate-url") as HTMLInputElement).value, box.value, "editor"); $("gate-error").textContent = ""; }
-    catch (e) { $("gate-error").textContent = problem(e); }
-  })());
-  $("gate-email").addEventListener("keydown", (ev) => { if ((ev as KeyboardEvent).key === "Enter") { ev.preventDefault(); ($("gate-password") as HTMLInputElement).focus(); } });
-  $("gate-password").addEventListener("keydown", (ev) => { if ((ev as KeyboardEvent).key === "Enter") { ev.preventDefault(); gatePassword(); } });
   $("gate-url").addEventListener("change", () => { authConfig = { mode: "planner", sso: null }; });
   ($("gate-url") as HTMLInputElement).value = defaultBase;
   $("gate-offline").addEventListener("click", () => { offline = true; render(); void ctx.tabs.restore("offline"); });
@@ -672,17 +640,12 @@ export function initServerUi(ctx: ServerUiContext): ServerUiHandle {
     });
   });
   $("srv-files").addEventListener("click", () => (session ? void files() : (offline = false, render())));
-  $("srv-join").addEventListener("click", () => { if (session?.role === "pupil") void openJoinGroup(session); });
   window.addEventListener("beforeunload", (ev) => { if (session && (dirty() || ctx.tabs.othersDirty())) ev.preventDefault(); });
   render();
   /** Back from DINO (?code=&state=), or a reload of a tab that was signed in with DINO. */
   const dinoStart = async (): Promise<void> => {
     const link = readLinkToken(location.search);
-    if (link) { // an older invite or sign-in email opened here: the sign-in page asks for the password first
-      cleanLinkFromAddress();
-      location.replace(signInPageForLink(link, "editor"));
-      return;
-    }
+    if (link) cleanLinkFromAddress(); // an old Kerf invite or sign-in email: Kerf has no accounts of its own any more, so it is ignored
     if (!session) {
       const s = await restoreEmailSignIn("editor");
       if (s) { await signedIn(s); return; }

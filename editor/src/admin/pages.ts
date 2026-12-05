@@ -15,7 +15,7 @@ import { mountQueue } from "../stationui";
 import { previewSvg } from "../stationlogic";
 import {
   addStaff, classActivities, classPupils, controlStation, disconnectStation, cutterCommand, cutterKinds, deleteMachine, getMachineDoc, listMachines, makeCutterPackage, putMachine, createClass, createSchool, mySchool, setAutoApprove, renameSchool, listPresets, createPreset, putPreset, describeDuration, listClasses, listQueue, listSchools, listStaff, listStations,
-  listJobsByStatus, pupilLabel, requeueJob, updateSchool, getSignIn, setSignIn, type SignInSettings, getDefaultTerms, setDefaultTerms, listStaffPeople, inviteStaff, removeStaffPerson, archivedPupils, deletePupilForever, getSchoolTerms, setSchoolTerms, myTerms, isPaid, hasActivities, deletePreset, STATUS_TEXT, removePupil, revokeStaff, updateClass,
+  listJobsByStatus, pupilLabel, requeueJob, updateSchool, getDefaultTerms, setDefaultTerms, archivedPupils, deletePupilForever, getSchoolTerms, setSchoolTerms, myTerms, isPaid, hasActivities, deletePreset, STATUS_TEXT, removePupil, revokeStaff, updateClass,
   type Activity, type CutterKind, type JobSummary, type Session, type StationInfo,
   downloadExport,
 } from "../server";
@@ -418,7 +418,7 @@ const stations: Page = {
 // ---------------------------------------------------------------- staff (school admins)
 
 const staff: Page = {
-  key: "staff", title: "Station tokens", lead: "The tokens the Cutter programs use to connect (one per laser). People sign in with DINO, so there are no other tokens. A token is shown once; only its hash is kept.",
+  key: "staff", title: "Station tokens", lead: "The tokens the Cutter programs use to connect (one per laser). People sign in with their school account, so there are no other tokens. A token is shown once; only its hash is kept.",
   mount(host, ctx) {
     const s = ctx.session;
     const draw = async () => {
@@ -436,39 +436,6 @@ const staff: Page = {
       })(), "on"));
       host.replaceChildren(bar, ...(list.length ? [table(["Laser", "Added", ""], list.map((m) => el("tr", {}, cell(el("b", {}, m.id)), cell(m.createdAt ? new Date(m.createdAt).toLocaleDateString() : ""),
         actions(btn("Revoke", () => { if (confirm(`Revoke the token for ${m.id}? Its Cutter disconnects and cannot reconnect.`)) void attempt(() => revokeStaff(s, m.id), redraw); }, "danger")))))] : [empty("No station tokens yet.")]));
-    };
-    void draw().catch((e) => fail(host, e));
-  },
-};
-
-const ROLE_TEXT: Record<string, string> = { admin: "School admin", teacher: "Teacher", technician: "Technician (laser stations only)" };
-
-/** School admins: invite staff by email. The invite's link lets them choose a password; they then sign in with their school email and password. */
-const people: Page = {
-  key: "people", title: "Staff", lead: "Invite teachers, technicians and other admins by email. The invite asks them to choose a password; after that they sign in with their school email and password (Forgot your password? on the sign-in page sets a new one). Only admins invite. Staff who sign in with DINO are not listed here.",
-  mount(host, ctx) {
-    const s = ctx.session;
-    const draw = async () => {
-      const list = await listStaffPeople(s);
-      const redraw = () => void draw().catch((e) => fail(host, e));
-      const invite = (cur?: { email: string; role: string; name: string | null }) => void (async () => {
-        const v = await openDialog(cur ? `Invite ${cur.email} again` : "Invite staff", [
-          { key: "email", label: "School email address", type: "text", value: cur?.email ?? "" },
-          { key: "name", label: "Name (optional)", type: "text", value: cur?.name ?? "", hint: "Shown to your school's staff only" },
-          { key: "role", label: "Role", type: "select", value: cur?.role ?? "teacher", options: Object.entries(ROLE_TEXT).map(([value, label]) => ({ value, label })) },
-        ], { ok: "Send invite", intro: cur ? "Kerf sends the invite again: a new link to choose their password (it works once, for 7 days)." : "Kerf emails them a link to choose their password (it works once, for 7 days)." });
-        if (!v || !String(v.email).trim()) return;
-        await attempt(async () => {
-          const r = await inviteStaff(s, { email: String(v.email).trim(), role: String(v.role) as "teacher", name: String(v.name ?? "").trim() || undefined });
-          await infoDialog("Invite sent", [`An invite is on its way to ${r.email}.`]);
-        }, redraw);
-      })();
-      const bar = el("div", { class: "ad-bar" }, btn("Invite staff…", () => invite(), "on"));
-      host.replaceChildren(bar, list.length ? table(["Name", "Email", "Role", "Status", ""], list.map((p) => el("tr", {},
-        cell(el("b", {}, p.name ?? "")), cell(p.email), cell(ROLE_TEXT[p.role] ?? p.role),
-        cell(p.status === "active" ? `Signed in ${p.lastLogin ? new Date(p.lastLogin).toLocaleDateString() : ""}` : el("span", { class: "ad-tag warn", title: "They have not chosen a password yet" }, "Invited")),
-        actions(...(p.status === "invited" ? [btn("Send again", () => invite(p))] : []),
-          ...(p.id === s.id ? [] : [btn("Remove", () => { if (confirm(`Remove ${p.name || p.email}? They are signed out at once and cannot sign in again.`)) void attempt(() => removeStaffPerson(s, p.id), redraw); }, "danger")]))))) : empty("Nobody has been invited yet."));
     };
     void draw().catch((e) => fail(host, e));
   },
@@ -504,13 +471,9 @@ const schools: Page = {
         const v = await openDialog("New school", [
           { key: "id", label: "School ID", type: "text", value: "", hint: "Lower-case letters, digits and -, e.g. westfield-high" },
           { key: "name", label: "Name", type: "text", value: "" },
-          { key: "adminEmail", label: "First admin's email (optional)", type: "text", value: "", hint: "Kerf emails them an invite to sign in as the school's admin" },
         ], { ok: "Create" });
         if (!v || !String(v.id).trim() || !String(v.name).trim()) return;
-        await attempt(async () => {
-          const r = await createSchool(s, String(v.id).trim(), String(v.name).trim(), undefined, undefined, String(v.adminEmail ?? "").trim() || undefined);
-          if (r.adminInvite) await infoDialog("School created", [`An invite is on its way to ${r.adminInvite.email}.`]);
-        }, redraw);
+        await attempt(() => createSchool(s, String(v.id).trim(), String(v.name).trim()), redraw);
       })(), "on"));
       host.replaceChildren(bar, list.length ? table(["ID", "Name", "School code", "Plan", "Created", ""], list.map((x) => {
         const plan = el("select", { "aria-label": `Plan for ${x.name}` }, new Option("Free", "free"), new Option("Paid", "paid")) as HTMLSelectElement;
@@ -540,7 +503,7 @@ export function pagesFor(role: string, features: Features | string | null | unde
   const f = featuresOf(features);
   if (role === "technician") return f.laser ? [stationPages] : []; // technicians run the stations and see nothing else here
   const base = [...(f.laser ? [overview] : []), classes, pupils, ...(f.activities ? [activities] : []), ...(f.laser ? [queue] : []), materials, ...(f.laser ? [stations] : [])];
-  return role === "admin" ? [...base, ...(f.laser ? [stationPages] : []), schoolPage, people, ...(f.laser ? [staff] : [])] : base;
+  return role === "admin" ? [...base, ...(f.laser ? [stationPages] : []), schoolPage, ...(f.laser ? [staff] : [])] : base;
 }
 
 /** The Platform: one school's own terms (a free school's copy of the default, made when it registered). */
@@ -575,30 +538,14 @@ const defaultTerms: Page = {
   },
 };
 
-const SIGN_IN_LABELS: [keyof SignInSettings["methods"], string, string][] = [
-  ["groupCode", "Group code", "Pupils type the school code, their group code, their pupil ID and the password on their card."],
-  ["email", "Email and password", "Staff sign in with their school email and a password they choose. Email is used to check the address (invites, Forgot your password?)."],
-  ["dino", "DINO", "Staff and pupils sign in with their DINO account."],
-  ["google", "Google", "Staff and pupils sign in with the school's Google accounts."],
-  ["microsoft", "Microsoft", "Staff and pupils sign in with the school's Microsoft 365 accounts."],
-];
-
-/** School admins: the school's code and plan, and which sign-in methods are on. */
+/** School admins: the school's name and plan. Sign-in is the school account's (dino-ums), so there is nothing to set here. */
 const schoolPage: Page = {
-  key: "school", title: "School", lead: "Your school's code and plan, and how people sign in. At least one way for staff to sign in must stay on.",
+  key: "school", title: "School", lead: "Your school's name and plan. Everyone signs in with the school account; staff, pupils and classes are managed there.",
   mount(host, ctx) {
     const s = ctx.session;
     const draw = async () => {
-      const [sc, si, now] = await Promise.all([mySchool(s), getSignIn(s), myTerms(s).catch(() => null)]);
+      const [sc, now] = await Promise.all([mySchool(s), myTerms(s).catch(() => null)]);
       const redraw = () => void draw().catch((e) => fail(host, e));
-      const rows = SIGN_IN_LABELS.map(([k, label, hint]) => {
-        const box = el("input", { type: "checkbox", "aria-label": label }) as HTMLInputElement;
-        box.checked = si.methods[k];
-        box.disabled = !si.methods[k] && !si.canEnable[k];
-        box.addEventListener("change", () => void attempt(() => setSignIn(s, { methods: { [k]: box.checked } }), redraw));
-        const note = !si.available[k] ? "Coming soon: can be set now, starts working when it is released." : !si.methods[k] && !si.canEnable[k] ? (k === "dino" ? "Linked to another school on this server." : "Kerf has not been registered with this provider yet.") : "";
-        return el("tr", {}, cell(el("label", {}, box, " ", el("b", {}, label))), cell(hint), cell(note ? el("span", { class: "hint" }, note) : ""));
-      });
       const rename = () => void (async () => {
         let value = sc.name, problem = "";
         for (;;) {
@@ -615,11 +562,9 @@ const schoolPage: Page = {
       const title = el("h3", {}, sc.name);
       const nameRow = s.role === "admin" ? el("div", { class: "ad-bar" }, title, btn("Rename…", rename)) : title;
       host.replaceChildren(
-        el("div", { class: "ad-card" }, nameRow, el("p", {}, "School code: ", el("code", { class: "ad-code" }, sc.code ?? "")),
-          el("p", { class: "hint" }, "Pupils type this school code when they sign in with a group code."),
+        el("div", { class: "ad-card" }, nameRow,
           el("p", {}, `Plan: ${sc.plan === "free" ? "Free" : "Paid (everything, no limits)"}`),
-          ...(now && !now.paid ? [el("p", {}, termsText(now)), ...now.grants.map((g) => el("p", { class: "hint" }, `${g.label}${g.until ? `, until ${new Date(g.until).toLocaleDateString()}` : ""}`))] : [])),
-        el("h2", {}, "How people sign in"), table(["Method", "", ""], rows));
+          ...(now && !now.paid ? [el("p", {}, termsText(now)), ...now.grants.map((g) => el("p", { class: "hint" }, `${g.label}${g.until ? `, until ${new Date(g.until).toLocaleDateString()}` : ""}`))] : [])));
     };
     void draw().catch((e) => fail(host, e));
   },

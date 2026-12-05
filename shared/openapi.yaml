@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Kerf API
-  version: 0.2.54
+  version: 0.2.55
   description: |
     Contract between Kerf Editor, Kerf Server and Kerf Cutter. Versioned with the JSON schemas in this folder.
     Units mm, bed space Y-up. Pupils are identified by pupil ID only, never name. Uploaded file names are never stored.
@@ -281,27 +281,6 @@ paths:
       summary: Remember the caller's display name from DINO (userinfo) so staff of the school see it instead of an ID. Never an email; never logged. The answer has name null when DINO cannot say.
       responses:
         "200": {description: OK}
-  /school/sign-in:
-    get:
-      summary: Teacher or admin. How people sign in to my school (methods on, what each needs before it can be turned on).
-      responses:
-        "200": {description: "{methods, googleDomain, microsoftTenant, canEnable, available}"}
-    patch:
-      summary: Admin. Switch sign-in methods on or off. 409 not_set_up / would_lock_out.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                methods:
-                  type: object
-                  properties: {dino: {type: boolean}, google: {type: boolean}, microsoft: {type: boolean}, groupCode: {type: boolean}, email: {type: boolean}}
-                googleDomain: {type: [string, "null"]}
-                microsoftTenant: {type: [string, "null"]}
-      responses:
-        "200": {description: The new settings}
   /staff:
     get:
       summary: School admin. Admins, teachers and station tokens in my school (never the tokens)
@@ -366,162 +345,6 @@ paths:
         "200": {description: Deleted, content: {application/json: {schema: {type: object, properties: {pupilId: {type: string}, filesDeleted: {type: integer}}}}}}
         "403": {description: Not a school admin}
         "409": {description: "`not_archived` (remove them from every group first) or `in_use` (a file is on a laser)"}
-  /auth/staff/login:
-    post:
-      summary: "Anyone. Staff sign in with their school email and password (shared 0.2.47). Wrong email or wrong password is one identical `401 bad_login` (the same scrypt work for an unknown address). 5 wrong passwords in a row lock the account for 15 minutes (`429 locked`); too many wrong tries from one computer is `429 too_many_attempts`. A removed account cannot sign in. The school's `email` sign-in method must be on (`403 sign_in_off`). When the same email and password are good at more than one school the answer is `409 choose_school` with `details: [{school, name}]`; send again with `school`. The session lasts as long as other staff sessions"
-      security: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: {type: object, required: [email, password], properties: {email: {type: string}, password: {type: string, description: "Never logged, stored or returned"}, school: {type: string, description: "A school ID from a `choose_school` answer"}}}
-      responses:
-        "200": {description: Signed in, content: {application/json: {schema: {$ref: "#/components/schemas/StaffSession"}}}}
-        "401": {description: "`bad_login`: That email address or password is not right."}
-        "403": {description: "`sign_in_off`: the school has email and password sign-in off"}
-        "409": {description: "`choose_school`: details `[{school, name}]`"}
-        "422": {description: "`invalid`: an empty box"}
-        "429": {description: "`locked` (this account, for 15 minutes; wait or use Forgot your password?) or `too_many_attempts` (this computer)"}
-  /auth/password/forgot:
-    post:
-      summary: "Anyone. Forgot your password? (shared 0.2.47). Emails a one-time link (`/sign-in?signin=<token>&app=…`, 30 minutes) to each school where the address has an account and email and password sign-in is on. The link opens Choose a password. The answer is the same whether or not the address has an account. Limited per address (3 per 15 minutes, quietly) and per computer (429)"
-      security: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: {type: object, required: [email], properties: {email: {type: string}, app: {enum: [admin, editor], default: admin, description: "Where the person goes after choosing the password"}}}
-      responses:
-        "200": {description: "Always the same message", content: {application/json: {schema: {type: object, properties: {message: {type: string}}}}}}
-        "422": {description: Not an email address}
-        "429": {description: "`too_many_attempts`"}
-        "503": {description: "`email_not_set_up`: the server has no public address for links"}
-  /auth/password/change:
-    post:
-      summary: "Staff signed in with a Kerf password. Change it (shared 0.2.47). Ends the person's other sessions; this one stays. Wrong current passwords count towards the lockout"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: {type: object, required: [current, new], properties: {current: {type: string}, new: {type: string}}}
-      responses:
-        "200": {description: Changed, content: {application/json: {schema: {type: object, properties: {message: {type: string}}}}}}
-        "403": {description: "`wrong_password`: the current password is not right"}
-        "409": {description: "`no_password`: this session was not made with a Kerf password"}
-        "422": {description: "`weak_password` (see PasswordRules) or `invalid`"}
-        "429": {description: "`locked`"}
-  /auth/email/start:
-    post:
-      summary: "Anyone. The old \"email me a sign-in link\": since shared 0.2.47 the same as `POST /auth/password/forgot` (the link leads to Choose a password; nobody signs in by link alone)"
-      deprecated: true
-      security: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: {type: object, required: [email], properties: {email: {type: string}, app: {enum: [admin, editor], default: admin}}}
-      responses:
-        "200": {description: "Always the same message", content: {application/json: {schema: {type: object, properties: {message: {type: string}}}}}}
-        "422": {description: Not an email address}
-        "503": {description: "`email_not_set_up`: the server has no public address for links"}
-  /auth/email/finish:
-    post:
-      summary: "Anyone. Use an invite or reset link's token (the `signin` query parameter) with the password the person chose (shared 0.2.47): sets the password (see PasswordRules), ends the account's other sessions, uses up its other links, clears any lockout and signs them in (`Token.method` password). A link works once. Without a password (an old page) the answer is `422 password_needed` and the link is not used up; a weak password also leaves it unused"
-      security: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: {type: object, required: [token, password], properties: {token: {type: string}, password: {type: string, description: "Never logged, stored or returned"}}}
-      responses:
-        "200": {description: Password set and signed in, content: {application/json: {schema: {$ref: "#/components/schemas/StaffSession"}}}}
-        "401": {description: "`link_invalid`: expired, used or unknown"}
-        "403": {description: "`sign_in_off` (a reset link for a school that has email and password sign-in off)"}
-        "422": {description: "`password_needed` or `weak_password`"}
-  /auth/register:
-    post:
-      summary: "Anyone. Register a free school (shared 0.2.40). Stores a pending registration and emails a confirmation link (`/sign-in?register=<token>`, works once, for 24 hours); nothing is made until it is used. The answer is the same whatever happens (it never says whether the address already has accounts). Limited per address (quietly) and per computer (429)"
-      security: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: {type: object, required: [schoolName, name, email], properties: {schoolName: {type: string, maxLength: 128}, name: {type: string, maxLength: 128, description: "The person registering: stored as the first admin's name, never logged"}, email: {type: string, description: "Their school email: the link goes here and it becomes the admin's sign-in address. Never logged"}}}
-      responses:
-        "200": {description: "Always the same message", content: {application/json: {schema: {type: object, properties: {message: {type: string}}}}}}
-        "403": {description: "`registration_closed`: the server has self-registration off (KERF_REGISTRATION)"}
-        "422": {description: A box is empty, too long, or not an email address}
-        "429": {description: "`too_many_attempts`: too many registrations from this computer today"}
-        "503": {description: "`email_not_set_up`: the server has no public address for links"}
-  /auth/register/finish:
-    post:
-      summary: "Anyone. Use a registration link's token (the `register` query parameter) with the password the admin chose (shared 0.2.47; `422 password_needed` without one, `422 weak_password`, the link is not used up either way). Makes the school on the free plan (an ID made from its name, unique with -2, -3...; a school code; a copy of Kerf's default terms; group code and email sign-in on) and the person its first admin (an email account), and signs them in. A link works once (shared 0.2.40)"
-      security: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: {type: object, required: [token, password], properties: {token: {type: string}, password: {type: string}}}
-      responses:
-        "200": {description: Registered and signed in, content: {application/json: {schema: {type: object, properties: {token: {type: string}, role: {const: admin}, id: {type: string}, name: {type: [string, "null"]}, expiresAt: {type: string, format: date-time}, school: {type: string}, schoolName: {type: string}, schoolCode: {type: string}}}}}}
-        "401": {description: "`link_invalid`: expired, used or unknown"}
-        "403": {description: "`registration_closed`"}
-        "422": {description: "`password_needed` or `weak_password`"}
-  /staff/people:
-    get:
-      summary: School admin. Staff with Kerf accounts (email and password; invited or active)
-      responses:
-        "200": {description: OK, content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/StaffPerson"}}}}}
-  /staff/invite:
-    post:
-      summary: "School admin. Invite a member of staff by email; they get a link (7 days) to choose their password (shared 0.2.47). Inviting someone who has not chosen one yet sends a new invite (Send again)"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: {type: object, required: [email], properties: {email: {type: string}, role: {enum: [admin, teacher, technician], default: teacher}, name: {type: string}}}
-      responses:
-        "201": {description: Invited, content: {application/json: {schema: {$ref: "#/components/schemas/StaffPerson"}}}}
-        "409": {description: They already have an account here}
-        "502": {description: "`email_failed`: the email could not be sent"}
-  /staff/people/{personId}:
-    delete:
-      summary: School admin. Remove a member of staff's email account; their sessions end at once
-      parameters:
-        - {name: personId, in: path, required: true, schema: {type: string}}
-      responses:
-        "204": {description: Removed}
-  /auth/pupil:
-    post:
-      summary: Anyone. A pupil signs in with their Pupil Card. The school must have Group code sign-in on (403 sign_in_off). Wrong anything is the same 401; repeated wrong passwords lock the pupil for a while (429 locked); too many from one computer is 429 too_many_attempts. The password is two words; case, spaces and underscores between them do not matter
-      security: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: {type: object, required: [schoolCode, groupCode, pupilId, password], properties: {schoolCode: {type: string}, groupCode: {type: string, description: "The group's join code"}, pupilId: {type: string}, password: {type: string}}}
-      responses:
-        "200": {description: Signed in, content: {application/json: {schema: {type: object, properties: {token: {type: string}, role: {const: pupil}, id: {type: string}, classCode: {type: string}, expiresAt: {type: string, format: date-time}}}}}}
-        "401": {description: "`bad_login`"}
-  /groups/join:
-    post:
-      summary: "Pupil. Ask to join a group of my own school by its join code (shared 0.2.47). A teacher who manages the group approves or declines. An existing waiting request is returned (200) rather than made again"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: {type: object, required: [groupCode], properties: {groupCode: {type: string, description: "The group's join code (case and spaces do not matter)"}}}
-      responses:
-        "201": {description: Asked, content: {application/json: {schema: {$ref: "#/components/schemas/MyJoinRequest"}}}}
-        "200": {description: Already waiting, content: {application/json: {schema: {$ref: "#/components/schemas/MyJoinRequest"}}}}
-        "403": {description: Only pupils ask}
-        "404": {description: "No (not archived) group with that code in my school"}
-        "409": {description: "`already_member`: I am in that group already; `too_many_requests`: 10 requests already waiting"}
-  /me/join-requests:
-    get:
-      summary: "Pupil. My requests to join groups, newest first (shared 0.2.47)"
-      responses:
-        "200": {description: OK, content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/MyJoinRequest"}}}}}
   /classes/{code}/join-requests:
     get:
       summary: "Teacher who manages the group (admins: every group of the school). Pupils waiting to join it (shared 0.2.47). Other teachers and other schools: 404"

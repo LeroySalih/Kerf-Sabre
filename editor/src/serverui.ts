@@ -6,6 +6,7 @@ import { openMyActivities } from "./activitiesui";
 import { openJoinGroup } from "./joingroupui";
 import { closeStation, openStation, openStationPicker } from "./stationui";
 import { addLocal, listLocal, removeLocal, type LocalDraft } from "./localdrafts";
+import { leftovers } from "./sharedcomputer";
 import type { Dimension } from "./dimensions";
 import type { DocObject } from "./doc";
 import { ANCHORS, buildJob, fromJobDimension, fromJobObjects, type Anchor, type LoadedShape, type Origin } from "./job";
@@ -41,6 +42,8 @@ export interface ServerUiContext {
   load: (shapes: LoadedShape[], materialId: string | null, dimensions: Dimension[]) => void;
   /** Empty the page (used on sign-out so the next pupil never sees it). Closes every file tab too. */
   clear: () => void;
+  /** Save a file to the computer's downloads. */
+  download: (name: string, text: string, type: string) => void;
   /** The file tabs. Opening a file that is already open in a tab switches to it instead of opening it twice. */
   tabs: {
     /** Switch to the tab holding this file, if there is one. */
@@ -58,6 +61,10 @@ export interface ServerUiContext {
     closeFile: (jobId: string) => void;
     /** Write the open tabs to this browser now. */
     persist: () => void;
+    /** The open tabs with changes the server does not have (to offer a download before sign-out). */
+    unsaved: () => { name: string; objects: DocObject[] }[];
+    /** Remove everything this person left in this browser (tabs, closed files, local drafts). */
+    forget: (owner: string) => void;
     /** The files open in tabs now. */
     listOpen: () => { tabId: number; name: string; shapes: number; jobId: string | null; dirty: boolean }[];
     showTabById: (id: number) => void;
@@ -565,8 +572,15 @@ export function initServerUi(ctx: ServerUiContext): ServerUiHandle {
   async function signOut(): Promise<void> {
     if (stationMode) { wantStation(null); closeStation(); dropSession(); offline = false; render(); return; }
     await flushNow(); // whatever is new goes to the server first
-    if ((dirty() || ctx.tabs.othersDirty()) && !confirm("Some changes could not be saved to the server. They are kept on this computer and will be here when you sign in again as the same person. Sign out anyway?")) return;
-    ctx.tabs.persist(); // the open tabs stay on this computer for the next time this pupil signs in
+    // Shared school computers: nothing of this person stays here after sign-out. Work the server never got is offered as a download.
+    const me = session?.id ?? "";
+    const left = leftovers(me ? listLocal(me) : [], ctx.tabs.unsaved());
+    if (left.length) {
+      const n = left.length === 1 ? "1 design has" : `${left.length} designs have`;
+      if (!confirm(`${n} changes the server does not have. Nothing is kept on this computer after you sign out.\n\nOK: download ${left.length === 1 ? "it" : "them"} (SVG) and sign out.\nCancel: stay signed in.`)) return;
+      for (const f of left) ctx.download(f.name, f.svg, "image/svg+xml");
+    }
+    if (me) ctx.tabs.forget(me);
     dropSession();
     ctx.clear();
     markSaved();

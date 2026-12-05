@@ -1,3 +1,4 @@
+import { GUEST, GUEST_NOTICE, forgetGuest, forgetPerson, guestHasWork } from "./sharedcomputer";
 import paper from "paper";
 import "./style.css";
 import { bedToScreen, fitView, panBy, screenToBed, zoomAt, type Point, type View } from "./coords";
@@ -2082,6 +2083,7 @@ function scheduleTabs(): void {
 // ---- keeping the open tabs in this browser (see workspace.ts: Mirror) ----
 /** Whose tabs are on screen and mirrored. Null until their saved tabs have been looked for, so a refresh can never overwrite them with an empty page. */
 let mirrorOwner: string | null = null;
+const localStore = (): Storage | null => { try { return localStorage; } catch { return null; } };
 let mirrorLast = "";
 
 let restoring = false; // while the tabs are being looked for (this browser and the server), nothing is written: an empty page must not replace them
@@ -2102,6 +2104,7 @@ function pushWorkspace(): void {
 
 function persistTabs(): void {
   if (!server || mirrorOwner === null || restoring || server.owner() !== mirrorOwner) return;
+  if (mirrorOwner === GUEST) { server.setLocalOk(true); return; } // a guest keeps nothing on this computer (shared school computers)
   pushWorkspace();
   if (ws.pristine(doc.state.objects.length === 0)) { // nothing worth keeping
     if (mirrorLast !== "") { removeMirror(mirrorOwner); mirrorLast = ""; }
@@ -2132,6 +2135,7 @@ async function restoreTabs(owner: string): Promise<boolean> {
   mirrorOwner = owner;
   mirrorLast = "";
   remoteSig = "";
+  if (owner === GUEST) { forgetGuest(localStore()); notify(GUEST_NOTICE); return false; } // nothing was kept, nothing is kept
   restoring = true;
   let m = readMirror(owner);
   try {
@@ -2172,6 +2176,12 @@ function openClosed(owner: string, id: string): boolean {
 }
 
 window.addEventListener("pagehide", () => { persistTabs(); void server?.flushNow(); });
+// a guest's work is only on the page: warn before it goes
+window.addEventListener("beforeunload", (ev) => {
+  const others = ws.tabs.filter((t) => t.id !== ws.activeId && t.snap.state.objects.length > 0).length;
+  if (guestHasWork(server?.owner() ?? null, doc.state.objects.length, others)) ev.preventDefault();
+});
+forgetGuest(localStore()); // guest work kept by older versions
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") { persistTabs(); void server?.flushNow(); } });
 
 on("srv-consolidate", () => void (async () => {
@@ -2278,7 +2288,10 @@ server = initServerUi({
     openClosed: (owner: string, id: string) => openClosed(owner, id),
     deleteClosed: (owner: string, id: string) => { if (server?.owner() === owner) removeClosed(owner, id); },
     persist: () => { mirrorLast = ""; persistTabs(); },
+    unsaved: () => ws.tabs.filter((t) => tabDirty(t)).map((t) => ({ name: t.name, objects: t.id === ws.activeId ? doc.state.objects : t.snap.state.objects })),
+    forget: (owner: string) => { if (mirrorOwner === owner) { mirrorOwner = null; mirrorLast = ""; } forgetPerson(owner, localStore()); },
   },
+  download,
   presetsChanged: () => { fillMaterials(); refreshLayerUI(); },
 });
 

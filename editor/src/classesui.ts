@@ -44,7 +44,7 @@ async function printCards(session: Session, cls: ClassInfo | undefined, code: st
   if (!cards.length) return;
   const school = await mySchool(session);
   const ums = cls?.source === "ums";
-  const opened = openCards({ schoolName: school.name, schoolCode: (ums ? cards.find((c) => c.schoolCode)?.schoolCode : school.code) ?? "", groupCode: ums ? null : cls?.joinCode ?? code, groupLabel: cls?.label,
+  const opened = openCards({ schoolName: school.name ?? "", schoolCode: (ums ? cards.find((c) => c.schoolCode)?.schoolCode : null) ?? "", groupCode: ums ? null : cls?.joinCode ?? code, groupLabel: cls?.label,
     signInUrl: `${location.origin}/sign-in`, cards });
   if (!opened) await infoDialog("Allow pop-ups to print the cards", ["Your browser stopped the Pupil Cards opening in a new tab. Allow pop-ups for this site, then make new passwords again to print them."]);
 }
@@ -79,11 +79,11 @@ export function openClasses(session: Session, hooks: TeacherCallbacks, initialCo
       body.replaceChildren(list, btn("New class…", () => void (async () => {
         if (umsSchool) { // made in the school account, so pupils can join it there
           const v = await openDialog("New class", [{ key: "label", label: "Class name", type: "text", value: "", hint: "e.g. 10C Design. Made in your school account" }], { ok: "Create" });
-          if (v && String(v.label).trim()) await run(() => createClass(session, "", String(v.label).trim()));
+          if (v && String(v.label).trim()) await run(() => createClass(session, String(v.label).trim())); // the name the school account gives it
           return;
         }
-        const v = await openDialog("New class", [{ key: "code", label: "Class code", type: "text", value: "", hint: "Letters, digits, - and _" }, { key: "label", label: "Note (optional)", type: "text", value: "", hint: "For you, e.g. Y9 set 2. Not a pupil name" }], { ok: "Create" });
-        if (v && String(v.code).trim()) await run(() => createClass(session, String(v.code).trim(), String(v.label).trim()));
+        const v = await openDialog("New class", [{ key: "code", label: "Class code", type: "text", value: "", hint: "Letters, digits, - and _" }], { ok: "Create" });
+        if (v && String(v.code).trim()) await run(() => createClass(session, String(v.code).trim()));
       })(), "on"));
       return;
     }

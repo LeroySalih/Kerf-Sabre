@@ -1,5 +1,4 @@
 // Client for the Kerf Server (shared/openapi.yaml). The token and address live in this browser only.
-import type { Terms } from "./termsform";
 import type { Preset } from "./presets";
 import type { JobDimension, JobDoc, JobObject, Origin } from "./job";
 import type { Calibration } from "./alignlogic";
@@ -72,28 +71,22 @@ export async function request<T>(s: { baseUrl: string; token: string }, method: 
   return json as T;
 }
 
-export interface School { id: string; name: string; createdAt?: string; code?: string | null; plan?: "free" | "paid"; /** New files go straight to the queue while this is on. */ autoApprove?: boolean }
+export interface School { id: string; /** From the school account; null until someone of the school has signed in since a restart. */ name: string | null; createdAt?: string; umsGroupId?: string | null; plan?: "free" | "paid"; /** New files go straight to the queue while this is on. */ autoApprove?: boolean }
 export interface StaffMember { role: "admin" | "teacher" | "technician" | "station"; id: string; label?: string | null; createdAt?: string }
 export const listSchools = (s: Session, f?: Fetch) => request<School[]>(s, "GET", "/schools", undefined, f);
-/** Platform: set a school's plan (free or paid) or rename it. */
-export const updateSchool = (s: Session, id: string, change: { plan?: "free" | "paid"; name?: string }, f?: Fetch) => request<School>(s, "PATCH", `/schools/${encodeURIComponent(id)}`, change, f);
 /** Sending files to the laser (queue, approval, Station pages, camera) is open to this session's school. A session from an older server (no features) goes by its plan; no plan counts as paid. */
 export const isPaid = (s: Session | null | undefined): boolean => !!s && (s.features ? s.features.laser : s.plan !== "free");
 /** Activities and teacher feedback are open to this session's school. */
 export const hasActivities = (s: Session | null | undefined): boolean => !!s && (s.features ? s.features.activities : s.plan !== "free");
-/** What the plan gives a school today: `{features, limits, grants: [{label, until}], paid}`. */
-export interface TermsNow { features: { laser: boolean; activities: boolean }; limits: Record<string, number | null>; grants: { label: string; until: string | null }[]; paid: boolean }
-export const getDefaultTerms = (s: Session, f?: Fetch) => request<Terms>(s, "GET", "/platform/terms", undefined, f);
-export const setDefaultTerms = (s: Session, t: Terms, f?: Fetch) => request<Terms>(s, "PUT", "/platform/terms", t, f);
-export const getSchoolTerms = (s: Session, id: string, f?: Fetch) => request<{ plan: string; terms: Terms | null; now: TermsNow }>(s, "GET", `/schools/${encodeURIComponent(id)}/terms`, undefined, f);
-export const setSchoolTerms = (s: Session, id: string, t: Terms, f?: Fetch) => request<{ plan: string; terms: Terms | null; now: TermsNow }>(s, "PUT", `/schools/${encodeURIComponent(id)}/terms`, t, f);
+/** What the school account's plan gives a school today. */
+export interface TermsNow { features: { laser: boolean; activities: boolean }; limits: Record<string, number | null>; paid: boolean }
 export const myTerms = (s: Session, f?: Fetch) => request<TermsNow>(s, "GET", "/school/terms", undefined, f);
-export const createSchool = (s: Session, id: string, name: string, adminId?: string, f?: Fetch) => request<School & { admin?: { id: string; token: string } }>(s, "POST", "/schools", { id, name, ...(adminId ? { adminId } : {}) }, f);
+/** Platform: a Kerf school for a UMS school group (its name and plan are read from the school account). */
+export const createSchool = (s: Session, id: string, umsGroupId?: string, f?: Fetch) => request<School>(s, "POST", "/schools", { id, ...(umsGroupId ? { umsGroupId } : {}) }, f);
 /** Staff who sign in with an emailed link (shared 0.2.47). The email is shown to the school's admins only. */
 export const mySchool = (s: Session, f?: Fetch) => request<School>(s, "GET", "/school", undefined, f);
 export const setAutoApprove = (s: Session, on: boolean, f?: Fetch) => request<School>(s, "PATCH", "/school", { autoApprove: on }, f);
 /** School admins rename their own school (shared 0.2.47). Only the display name changes: the school ID and school code stay. */
-export const renameSchool = (s: Session, name: string, f?: Fetch) => request<School>(s, "PATCH", "/school", { name }, f);
 export const listStaff = (s: Session, f?: Fetch) => request<StaffMember[]>(s, "GET", "/staff", undefined, f);
 export const addStaff = (s: Session, role: StaffMember["role"], id: string, label?: string, f?: Fetch) => request<{ role: string; id: string; token: string }>(s, "POST", "/staff", { role, id, ...(label ? { label } : {}) }, f);
 export const revokeStaff = (s: Session, id: string, f?: Fetch) => request<null>(s, "DELETE", `/staff/${encodeURIComponent(id)}`, undefined, f);
@@ -113,7 +106,7 @@ export interface GroupInfo { id: string; name: string; subject: string | null; y
 export const listGroups = (s: Session, f?: Fetch) => request<GroupInfo[]>(s, "GET", "/groups", undefined, f);
 export const listClasses = (s: Session, f?: Fetch, archived = false) => request<ClassInfo[]>(s, "GET", archived ? "/classes?archived=true" : "/classes", undefined, f);
 /** A blank code: Kerf makes one. */
-export const createClass = (s: Session, code: string, label: string, requireApproval = true, f?: Fetch) => request<ClassInfo>(s, "POST", "/classes", { ...(code ? { code } : {}), label, requireApproval }, f);
+export const createClass = (s: Session, code: string, requireApproval = true, f?: Fetch) => request<ClassInfo>(s, "POST", "/classes", { ...(code ? { code } : {}), requireApproval }, f);
 /** Kerf's own work as a zip (shared 0.2.54): "me" (my files, hand-ins, feedback), "classes" (a teacher's classes), "school" (an admin). */
 export type ExportScope = "me" | "classes" | "school";
 export async function fetchExport(s: Session, scope: ExportScope, f: Fetch = fetch): Promise<{ name: string; blob: Blob }> {
@@ -142,7 +135,7 @@ export async function downloadExport(s: Session, scope: ExportScope): Promise<vo
 
 /** A UMS pupil who signs in with a password: a temporary one, shown once (UMS tells them at their next sign-in) (shared 0.2.53). */
 export const resetPupilPassword = (s: Session, pupilId: string, f?: Fetch) => request<{ pupilId: string; temporaryPassword: string }>(s, "POST", `/pupils/${encodeURIComponent(pupilId)}/reset-password`, undefined, f);
-export const updateClass = (s: Session, code: string, body: { label?: string; requireApproval?: boolean; joinCode?: string | null; archived?: boolean; laser?: boolean }, f?: Fetch) => request<ClassInfo>(s, "PUT", `/classes/${encodeURIComponent(code)}`, body, f);
+export const updateClass = (s: Session, code: string, body: { requireApproval?: boolean; archived?: boolean; laser?: boolean }, f?: Fetch) => request<ClassInfo>(s, "PUT", `/classes/${encodeURIComponent(code)}`, body, f);
 export const classPupils = (s: Session, code: string, f?: Fetch) => request<ClassPupil[]>(s, "GET", `/classes/${encodeURIComponent(code)}/pupils`, undefined, f);
 export const addPupils = (s: Session, code: string, pupilIds: string[], f?: Fetch) => request<AddedPupils>(s, "POST", `/classes/${encodeURIComponent(code)}/pupils`, { pupilIds }, f);
 /** Add pupils by ID and/or name; `generate` more with IDs Kerf makes (shared 0.2.47). */

@@ -48,8 +48,6 @@ def list_classes(request: Request, who: Principal = Depends(require("teacher")),
     before the link that have not been linked to a UMS class yet."""
     counts = sc.member_counts(s)
     q = select(SchoolClass).where(SchoolClass.school_id == who.school, SchoolClass.source.is_distinct_from(uc.SOURCE)).order_by(SchoolClass.code)
-    if not who.is_admin:
-        q = q.where((SchoolClass.teacher_id == who.id) | SchoolClass.teacher_id.is_(None))
     rows = list(s.scalars(q))
     if uc.is_ums_school(s, who.school):
         rows += uc.class_list(s, uc.rosters_of(request), who)
@@ -74,21 +72,23 @@ def _opt_text(body: dict[str, Any], key: str) -> str | None:
 
 @router.post("/classes", status_code=201)
 def create_class(request: Request, body: dict[str, Any] = Body(...), who: Principal = Depends(require("teacher")), s: Session = Depends(get_session)):
-    """`{code?, joinCode?, label?, requireApproval?}`. Leave `code` out and Kerf makes one; `joinCode` defaults to the code."""
+    """In a UMS school: `{label, requireApproval?}` makes the class in UMS (`label` is its name there, never kept in Kerf). On a
+    development server: `{code?, requireApproval?}` makes one of Kerf's own groups."""
     req = body.get("requireApproval", True)
     if not isinstance(req, bool):
         raise ApiError(422, "invalid", "requireApproval is true or false.")
     if uc.is_ums_school(s, who.school):  # made in UMS (POST /v1/classes) as this teacher, then linked here
         return uc.create_class(s, uc.rosters_of(request), who, _opt_text(body, "label") or _opt_text(body, "code"), req)
     _kerf_accounts_only_in_development(request)
-    c = sc.create_class(s, _opt_text(body, "code"), _opt_text(body, "label"), who.id, req, school=who.school, join_code=_opt_text(body, "joinCode"))
+    c = sc.create_class(s, _opt_text(body, "code"), None, who.id, req, school=who.school)
     return sc.class_info(s, c, 0)
 
 
 @router.put("/classes/{code}")
 def update_class(code: str, body: dict[str, Any] = Body(...), who: Principal = Depends(require("teacher")), s: Session = Depends(get_session)):
-    """Change a group's label (e.g. moving up a year), its join code, whether its files need a teacher's approval, or archive it
-    (`archived: true`) / bring it back. Files already waiting are not affected."""
+    """Change Kerf's own settings for a class: whether its files need a teacher's approval, whether it is a laser group (admins),
+    or archive it (`archived: true`) / bring it back. Its name and join code are UMS's (`422` if sent). Files already waiting are
+    not affected."""
     req, archived = body.get("requireApproval"), body.get("archived")
     if (req is not None and not isinstance(req, bool)) or (archived is not None and not isinstance(archived, bool)):
         raise ApiError(422, "invalid", "requireApproval and archived are true or false.")

@@ -4,12 +4,12 @@ After a school is linked to its UMS group, its classes and rosters come from UMS
 imported from DINO) still hold the activities, hand-ins and feedback, which point at the group's `code`. This links each old group
 to its UMS class, so that code (and everything pointing at it) becomes the Kerf row of the UMS class:
 
-- `source` becomes `ums`, `source_id` the UMS class id, the label the UMS class name; the join code and owner go (UMS decides both);
+- `source` becomes `ums` and `source_id` the UMS class id (its name, join code and teachers are UMS's);
 - Kerf's old member list for it is dropped (UMS has the roster) and pending join requests are declined;
 - approval, laser group, archived and the activities are kept as they are.
 
 Matching, in order: `--pair CODE=UMS_CLASS_ID`; a group imported from DINO by its DINO class id (UMS kept DINO's group ids as class
-codes); the group's code equal to a UMS class code; its label equal to one UMS class's code or name. Two Kerf groups for one UMS class
+codes); the group's code equal to a UMS class code. Two Kerf groups for one UMS class
 are a conflict and left alone. If Kerf already made an empty row for that UMS class (a teacher opened it before this ran) the empty row
 is removed and the old group takes its place; a row with its own activities or settings is a conflict.
 
@@ -89,8 +89,6 @@ def plan(s: Session, school: str, classes: list[UmsClass], pairs: dict[str, str]
             u, how = by_code[c.source_id.casefold()][0], "dino-id"
         elif len(by_code.get(c.code.casefold(), [])) == 1:
             u, how = by_code[c.code.casefold()][0], "code"
-        elif c.label and len(by_name.get(c.label.strip().casefold(), [])) == 1:
-            u, how = by_name[c.label.strip().casefold()][0], "name"
         if u is None:
             p.unmatched.append(c.code)
             continue
@@ -122,9 +120,9 @@ def link(s: Session, code: str, u: UmsClass, how: str, replaces: str | None) -> 
         declined += 1
     s.add(AuditEvent(school_id=c.school_id, actor_id=ACTOR, action="ums_class_linked", subject_id=code,
                      detail={"ums_class": u.id, "ums_code": u.code, "matched_on": how, "from_source": c.source, "from_source_id": c.source_id,
-                             "from_join_code": c.join_code, "from_teacher": c.teacher_id, "members_dropped": members,
+                             "members_dropped": members,
                              "requests_declined": declined, "replaced_row": replaces}))
-    c.source, c.source_id, c.label, c.join_code, c.teacher_id = "ums", u.id, (u.name or u.code)[:128], None, None
+    c.source, c.source_id = "ums", u.id
     return {"members": members, "requests": declined}
 
 

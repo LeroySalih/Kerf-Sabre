@@ -184,7 +184,10 @@ class TestTheWayIn:
         assert me["name"] == "Sam Jones"  # read from UMS for this answer only
         with uapp.state.db.session() as s:
             school = s.scalar(select(School).where(School.ums_group_id == G1))
-            assert school is not None and school.name == "Westfield High" and school.plan == "paid"  # the plan comes from UMS
+            from kerf_server.services_schools import plan_of
+            from kerf_server.ums_live import school_name
+
+            assert school is not None and school_name(school) == "Westfield High" and plan_of(school) == "paid"  # both UMS's, in memory
             assert me["school"] == school.id
             row = s.scalar(select(UmsSession))
             assert row.stage == "active" and "kc-refresh" not in (row.refresh_enc or "")  # stored encrypted
@@ -349,7 +352,7 @@ class TestPlanFeaturesFromUms:
             assert me["features"] == {"laser": True, "activities": False} and me["limits"]["filesPerPupil"] == 5
             with uapp.state.db.session() as s:
                 school = s.get(School, me["school"])
-                assert school.terms is None or "somethingElse" not in str(school.terms)  # held in memory, not copied into the school
+                assert "somethingElse" not in repr({c.name: getattr(school, c.name) for c in School.__table__.columns})  # memory only
         finally:
             UMS_PLANS.clear()
 

@@ -39,7 +39,7 @@ describe("terms: features decide the pages", () => {
     const keys = pagesFor("teacher", { laser: false, activities: true }).map((p) => p.key);
     expect(keys).toEqual(["classes", "pupils", "activities", "materials"]);
   });
-  it("the Platform has schools and the default terms", () => {
-    expect(pagesFor("platform").map((p) => p.key)).toEqual(["schools", "terms"]);
+  it("the Platform has the schools page only (plans are the school account's)", () => {
+    expect(pagesFor("platform").map((p) => p.key)).toEqual(["schools"]);
   });
 });

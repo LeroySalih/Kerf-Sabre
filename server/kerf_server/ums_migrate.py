@@ -34,7 +34,6 @@ PERSON_COLUMNS: tuple[tuple[str, str, str], ...] = (
     ("workspaces", "user_id", ""),
     ("job_events", "actor", ""),
     ("presets", "updated_by", ""),
-    ("classes", "teacher_id", ""),
     ("audit_events", "actor_id", ""), ("audit_events", "subject_id", ""),
     ("group_members", "pupil_id", ""),
     ("join_requests", "pupil_id", ""), ("join_requests", "decided_by", ""),
@@ -47,7 +46,7 @@ PERSON_COLUMNS: tuple[tuple[str, str, str], ...] = (
 )
 #: Where Kerf's people are found (the columns above that only ever hold a person, never a station or school).
 PEOPLE_SOURCES = (("staff_accounts", "person_id"), ("pupils", "pupil_id"), ("people", "person_id"), ("identities", "person_id"),
-                  ("jobs", "pupil_id"), ("workspaces", "user_id"), ("classes", "teacher_id"), ("tokens", "subject_id"))
+                  ("jobs", "pupil_id"), ("workspaces", "user_id"), ("tokens", "subject_id"))
 
 
 def email_hash(email: str) -> str:

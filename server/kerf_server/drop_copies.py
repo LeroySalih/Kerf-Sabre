@@ -29,10 +29,6 @@ STEPS: tuple[tuple[str, str, str], ...] = (
     ("group-code pupils", 'SELECT COUNT(*) FROM "pupils"', 'DELETE FROM "pupils"'),
     ("display names", 'SELECT COUNT(*) FROM "people"', 'DELETE FROM "people"'),
     ("people's Kerf tokens", f'SELECT COUNT(*) FROM "tokens" WHERE role IN {PERSON_ROLES}', f'DELETE FROM "tokens" WHERE role IN {PERSON_ROLES}'),
-    ("school codes and sign-in settings", 'SELECT COUNT(*) FROM "schools" WHERE code IS NOT NULL OR sign_in IS NOT NULL',
-     'UPDATE "schools" SET code = NULL, sign_in = NULL'),
-    ("UMS classes' join codes and teachers", "SELECT COUNT(*) FROM \"classes\" WHERE source = 'ums' AND (join_code IS NOT NULL OR teacher_id IS NOT NULL)",
-     "UPDATE \"classes\" SET join_code = NULL, teacher_id = NULL WHERE source = 'ums'"),
 )
 
 

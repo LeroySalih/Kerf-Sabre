@@ -165,11 +165,14 @@ def choose(db: Database, ums: Ums, cfg: Settings, login_id: str, group_id: str, 
     if claims["grp"] != group_id:
         _drop(db, login_id)
         raise SignInProblem("The sign-in service answered for another group. Please start again.", app)
-    plan = _plan_from_ums(ums, ctx, group_id)
+    _plan_from_ums(ums, ctx, group_id)
+    from .ums_live import note_school
+
+    note_school(group_id, group_name)
     classes = _covered(ums, ctx, claims)
     ticket = secrets.token_urlsafe(32)
     with db.session() as s:
-        school = _school_for(s, cfg, group_id, group_name, role, plan, app)
+        school = _school_for(s, cfg, group_id, group_name, role, app)
         _check_pupil(s, role, claims["sub"], app)
         row = s.get(UmsSession, login_id)
         row.stage, row.ticket_hash, row.expires_at = "ready", sha(ticket), deadline(seconds=TICKET_SECONDS)
@@ -191,12 +194,15 @@ def _covered(ums: Ums, ctx: str, claims: dict[str, Any]) -> dict[str, Any]:
     except (Unreachable, UmsError) as e:
         log.info("could not read which classes Kerf covers: %s", e)
         mine = None
+    from .ums_live import note_classes
+
+    note_classes(mine)
     return covered_classes(classes_from_caps(claims.get("caps")), mine)
 
 
 def _plan_from_ums(ums: Ums, ctx: str, group_id: str) -> str | None:
-    """The group's tier (free or paid) from UMS; None if UMS cannot say (the school keeps the plan it has). The plan's `features`
-    are held in memory (services_terms.UMS_PLANS), never stored. No billing logic here."""
+    """The group's tier (free or paid) from UMS, with its `features`, held in memory (services_terms.UMS_PLANS), never stored;
+    None if UMS cannot say (the last answer stays). No billing logic here."""
     from .services_terms import hold_ums_plan
 
     try:
@@ -207,28 +213,15 @@ def _plan_from_ums(ums: Ums, ctx: str, group_id: str) -> str | None:
     return hold_ums_plan(group_id, doc)
 
 
-def _apply_plan(s, school: School, plan: str | None) -> None:
-    if plan is None or school.plan == plan:
-        return
-    from .services_schools import set_plan
-
-    set_plan(s, school.id, plan)
-    audit.info("ums_plan school=%s plan=%s", school.id, plan)
-
-
-def _school_for(s, cfg: Settings, group_id: str, group_name: str, role: str, plan: str | None, app: str) -> School:
+def _school_for(s, cfg: Settings, group_id: str, group_name: str, role: str, app: str) -> School:
     row = s.scalar(select(School).where(School.ums_group_id == group_id))
     if row is None:
         if role not in ("admin", "teacher"):  # a school's Kerf appears when its staff first sign in (UMS has checked the school)
             raise SignInProblem("Your school does not use Kerf yet. Ask a teacher or your school's admin to open Kerf first.", app)
-        from .services_schools import clean_school_name, create_school, school_id_for
+        from .services_schools import create_school, school_id_for
 
-        name = clean_school_name(group_name or "My school")
-        row = create_school(s, school_id_for(s, name), name, plan="free")
-        row.ums_group_id = group_id
-        s.flush()
+        row = create_school(s, school_id_for(s, group_name or "school"), group_id)
         audit.info("ums_school_created school=%s", row.id)
-    _apply_plan(s, row, plan)
     return row
 
 
@@ -364,16 +357,21 @@ def _renew(db: Database, ums: Ums, cfg: Settings, sid: str, current: Principal) 
     if role is None or claims["grp"] != group_id:
         _end(db, ums, sid)
         raise ApiError(403, "forbidden", "Your account no longer has a role that can use Kerf in this group.")
-    plan = _plan_from_ums(ums, ctx, group_id) if claims.get("ent") != old_ent else None
+    from .services_terms import UMS_PLANS
+    from .ums_live import SCHOOL_NAMES, note_school
+
+    if claims.get("ent") != old_ent or group_id not in UMS_PLANS:
+        _plan_from_ums(ums, ctx, group_id)
+    if group_id not in SCHOOL_NAMES:  # e.g. after a restart: the group list carries its name
+        try:
+            note_school(group_id, next((g["name"] for g in ums.my_groups(tokens["access_token"]) if g["group_id"] == group_id), None))
+        except (Unreachable, UmsError):
+            pass
     classes = _covered(ums, ctx, claims)
     with db.session() as s:
         row = s.get(UmsSession, sid)
         if row is None:
             raise ApiError(401, "unauthorized", GONE)
-        if plan is not None and row.school_id:
-            school = s.get(School, row.school_id)
-            if school is not None:
-                _apply_plan(s, school, plan)
         row.refresh_enc = ums.seal(tokens.get("refresh_token") or refresh)
         row.context_enc, row.context_exp, row.role = ums.seal(ctx), utc(float(claims["exp"])), role
         row.ent = str(claims.get("ent") or "")[:40] or None
@@ -416,3 +414,19 @@ def display_name(db: Database, ums: Ums | None, token: str) -> str | None:
 
     parts = [doc.get(k) for k in ("given_name", "family_name")] if isinstance(doc, dict) else []
     return clean_name(" ".join(p for p in parts if isinstance(p, str) and p.strip()))
+
+
+def plan_fetcher(db: Database, ums: Ums):
+    """For services_terms.FETCH: a group's entitlements, read with the context token of one of its people who is signed in now
+    (session state, not a copy). None when nobody of the group is signed in."""
+
+    def fetch(group_id: str) -> Any:
+        with db.session() as s:
+            row = s.scalar(select(UmsSession).where(UmsSession.group_id == group_id, UmsSession.stage == "active")
+                           .order_by(UmsSession.context_exp.desc()).limit(1))
+            live = row is not None and row.context_exp is not None and as_utc(row.context_exp) > utcnow()  # type: ignore[operator]
+            ctx = ums.unseal(row.context_enc) if live else None
+        return ums.entitlements(ctx, group_id) if ctx else None
+
+    return fetch
+

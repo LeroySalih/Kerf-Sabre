@@ -45,7 +45,9 @@ class Database:
                 cur.close()
         self._sessions = sessionmaker(self.engine, expire_on_commit=False, future=True)
 
-    def create_all(self) -> None:
+    def create_all(self, strict: bool = False) -> None:
+        """Make missing tables and columns, and drop the copies of UMS data the move to UMS left (`DROPPED`). `strict` (a real
+        server): refuse to start while those copies still hold data that the migration has not moved (docs/AUTH-UMS.md)."""
         from . import models  # noqa: F401  (registers the tables)
         from sqlalchemy import inspect, text
 
@@ -62,6 +64,39 @@ class Database:
                                   f"SELECT '{models.DEFAULT_SCHOOL}', id, version, data, updated_at, updated_by FROM presets_old"))
                 conn.execute(text("DROP TABLE presets_old"))
         self._add_missing_columns()
+        self._drop_copied_columns(strict)
+
+    #: Columns that held copies of UMS data (school names, plans, codes, sign-in settings, Kerf's terms; class names, join codes and
+    #: teachers). Dropped at start-up once the migration has run; the code no longer reads them.
+    DROPPED = {"schools": ("name", "plan", "code", "sign_in", "terms"), "classes": ("label", "join_code", "teacher_id")}
+
+    def _drop_copied_columns(self, strict: bool) -> None:
+        from sqlalchemy import inspect, text
+
+        insp = inspect(self.engine)
+        todo = {t: [c for c in cols if c in {x["name"] for x in insp.get_columns(t)}] for t, cols in self.DROPPED.items() if insp.has_table(t)}
+        todo = {t: cols for t, cols in todo.items() if cols}
+        if not todo:
+            return
+        with self.engine.begin() as conn:
+            if strict:
+                unlinked = conn.execute(text('SELECT COUNT(*) FROM "schools" WHERE ums_group_id IS NULL')).scalar_one()
+                left = sum(conn.execute(text(f'SELECT COUNT(*) FROM "{t}"')).scalar_one() for t in ("staff_accounts", "pupils")
+                           if insp.has_table(t))
+                if unlinked or left:
+                    raise RuntimeError(f"This Kerf release needs the move to UMS done first: {unlinked} school(s) not linked to UMS, "
+                                       f"{left} Kerf account(s) left. Go back to the previous release, run ums-migrate, ums-classes and "
+                                       "drop-copies (docs/AUTH-UMS.md), then deploy this one.")
+            for table, cols in todo.items():
+                for col in cols:
+                    for idx in conn.execute(text(f'PRAGMA index_list("{table}")')).fetchall():
+                        name = idx[1]
+                        if name.startswith("sqlite_autoindex"):
+                            continue
+                        used = [r[2] for r in conn.execute(text(f'PRAGMA index_info("{name}")')).fetchall()]
+                        if col in used:
+                            conn.execute(text(f'DROP INDEX "{name}"'))
+                    conn.execute(text(f'ALTER TABLE "{table}" DROP COLUMN "{col}"'))
 
     def _add_missing_columns(self) -> None:
         """A light migration: columns added to a model since the database was made are added as nullable columns.

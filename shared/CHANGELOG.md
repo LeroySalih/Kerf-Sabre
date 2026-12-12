@@ -2,6 +2,14 @@
 
 Schemas and the API contract are versioned together. Breaking change = major bump + migration note.
 
+## 0.2.56 - no copies: school names, plans and class names are read live from UMS (breaking; deploy only after the move to UMS)
+- Kerf keeps no copy of a school's name, plan, school code, sign-in settings or terms, nor of a class's name, note, join code or teacher. On start-up the server drops those columns (`schools.name, plan, code, sign_in, terms`; `classes.label, join_code, teacher_id`). Outside development servers it refuses to start while a school is not linked to UMS or Kerf's own `staff_accounts`/`pupils` still have rows: run `ums-migrate`, `ums-classes` and `drop-copies` first (docs/AUTH-UMS.md).
+- Names and plans are read from UMS at sign-in and held in memory only: `name` in `GET /school` and `GET /schools` (and `schoolName` in `/auth/me`) is null until someone of the school has signed in since a restart; the plan is fetched through a signed-in person's UMS context when unknown, and a school whose plan is unknown keeps everything (lasers never stop).
+- Removed: `PATCH /schools/{id}` (plan, rename), `GET|PUT /platform/terms`, `GET|PUT /schools/{id}/terms`, the `Terms` and `SchoolTerms` schemas, `name` in `PATCH /school` (422; `autoApprove` only), `code` in school documents, `schoolCode` in `/auth/me` (null). `GET /school/terms` is `{features, limits, paid}` (no grants). `POST /schools` is `{id, umsGroupId?}`.
+- Classes: `label` is the UMS class name (null for Kerf's own groups); `joinCode` of a Kerf group is its code; `teacherId`/`teacherName` are null and every teacher of the school manages its Kerf groups. `PUT /classes/{code}` with `label` or `joinCode` answers `409 ums_class` (UMS class) or `422`.
+- The Admin site has no school rename, plan select or terms pages, and no class note or join-code editing.
+- `schemaVersion` constants, `info.version`, Editor documents moved to `0.2.56`.
+
 ## 0.2.55 - one sign-in: the school account (breaking for Kerf's own accounts)
 - Everyone signs in through the school account service (dino-ums): the sign-in page, the Editor and the Admin site have one "Sign in" button. Card or account is chosen on the school account's own page. Sign-up is the school account's: Kerf has no sign-up, password or account pages, buttons or links.
 - Removed: `POST /auth/staff/login`, `/auth/password/forgot`, `/auth/password/change`, `/auth/email/start`, `/auth/email/finish`, `/auth/register`, `/auth/register/finish`, `/auth/pupil` (Pupil Cards), `GET /staff/people`, `POST /staff/invite`, `DELETE /staff/people/{personId}`, `GET|PATCH /school/sign-in`, `POST /groups/join`, `GET /me/join-requests`; `adminEmail` on `POST /schools`; `email`, `password` and `registration` in `GET /auth/config`. `/register` redirects to `/sign-in`. Old emailed links are ignored.

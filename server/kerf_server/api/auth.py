@@ -26,6 +26,7 @@ def me(request: Request, p: Principal = Depends(current_principal), s: Session =
     from ..models import School
 
     from .. import services_terms as terms
+    from ..ums_live import school_name
 
     row = s.get(School, p.school) if p.school else None
     now = terms.effective(row) if p.school else None
@@ -40,7 +41,7 @@ def me(request: Request, p: Principal = Depends(current_principal), s: Session =
         tok = s.scalar(select(Token).where(Token.token_hash == hash_token(raw)))
         method = tok.method if tok is not None else None
     return {"method": method,"role": p.role, "id": p.id, "school": p.school, "siteAdmin": p.site_admin, "plan": plan_of(row) if p.school else None,
-            "schoolName": row.name if row else None, "schoolCode": row.code if row else None,
+            "schoolName": school_name(row), "schoolCode": None,  # the name is UMS's (held in memory); Kerf has no school codes
             # staff see their own name (DINO's, from sign-in, or their staff account's); never sent for pupils or stations
             "name": _staff_name(request, s, p, method, raw) if p.role in ("teacher", "admin", "technician") else None,
             "features": now["features"] if now else None, "limits": now["limits"] if now else None,

@@ -1,4 +1,4 @@
-"""Schools (platform) and a school's staff (its admins)."""
+"""Schools (platform), my school's Kerf settings, and its station tokens."""
 from __future__ import annotations
 
 from typing import Any
@@ -18,66 +18,19 @@ router = APIRouter(tags=["schools"])
 
 @router.get("/schools")
 def list_schools(_: Principal = Depends(require_site_admin), s: Session = Depends(get_session)):
-    """The Platform site: every school, its code and plan. Kerf's site admins only."""
+    """The Platform site: every school, its UMS group, and its name and plan as UMS last gave them. Kerf's site admins only."""
     return ss.list_schools(s)
-
-
-@router.patch("/schools/{school_id}")
-def update_school_platform(school_id: str, body: dict[str, Any] = Body(...), _: Principal = Depends(require_site_admin), s: Session = Depends(get_session), cfg: Settings = Depends(get_settings)):
-    """The Platform site: set a school's plan (free or paid) or rename it. Kerf's site admins only."""
-    row = s.get(School, school_id)
-    if row is None:
-        raise ApiError(404, "not_found", f"There is no school '{school_id}'.")
-    if "plan" in body:
-        ss.set_plan(s, school_id, str(body["plan"]))
-    if "name" in body:
-        row.name = ss.clean_school_name(body["name"])
-    return ss.school_doc(row, cfg.auto_approve_default)
-
-
-@router.get("/platform/terms")
-def default_terms(_: Principal = Depends(require_site_admin), s: Session = Depends(get_session)):
-    """Kerf's default terms: copied to each new free school when it registers (later changes leave existing schools alone)."""
-    from .. import services_terms as terms
-
-    return terms.get_default(s)
-
-
-@router.put("/platform/terms")
-def set_default_terms(body: dict[str, Any] = Body(...), _: Principal = Depends(require_site_admin), s: Session = Depends(get_session)):
-    from .. import services_terms as terms
-
-    return terms.set_default(s, body)
-
-
-@router.get("/schools/{school_id}/terms")
-def school_terms(school_id: str, _: Principal = Depends(require_site_admin), s: Session = Depends(get_session)):
-    """One school's own terms and what they give it today."""
-    from .. import services_terms as terms
-
-    row = s.get(School, school_id)
-    if row is None:
-        raise ApiError(404, "not_found", f"There is no school '{school_id}'.")
-    return terms.terms_doc(row)
-
-
-@router.put("/schools/{school_id}/terms")
-def set_school_terms(school_id: str, body: dict[str, Any] = Body(...), _: Principal = Depends(require_site_admin), s: Session = Depends(get_session)):
-    from .. import services_terms as terms
-
-    row = terms.set_school_terms(s, school_id, body)
-    s.flush()
-    return terms.terms_doc(row)
 
 
 @router.post("/schools", status_code=201)
 def create_school(request: Request, body: dict[str, Any] = Body(...), site_admin: Principal = Depends(require_site_admin), s: Session = Depends(get_session)):
-    """Create a school (site admins). Schools normally appear by themselves when their staff first sign in with the school account.
-    `adminId` (development servers only) makes an admin token, shown once."""
+    """Create a school (site admins; `{id, umsGroupId?}`). Schools normally appear by themselves when their staff first sign in with
+    the school account. `adminId` (development servers only) makes an admin token, shown once."""
     admin_id = body.get("adminId")
     if admin_id and request.app.state.settings.auth_mode == "planner":
-        raise ApiError(422, "invalid", "School admins sign in with DINO, so no admin token is made. Create the school without adminId.")
-    school = ss.create_school(s, str(body.get("id", "")), str(body.get("name", "")), str(body.get("plan") or "free"))
+        raise ApiError(422, "invalid", "School admins sign in with the school account, so no admin token is made. Create the school without adminId.")
+    gid = body.get("umsGroupId")
+    school = ss.create_school(s, str(body.get("id", "")), str(gid).strip().lower() if isinstance(gid, str) and gid.strip() else None)
     out: dict[str, Any] = ss.school_doc(school)
     if admin_id:
         s.flush()
@@ -88,7 +41,7 @@ def create_school(request: Request, body: dict[str, Any] = Body(...), site_admin
 
 @router.get("/school/terms")
 def my_terms(who: Principal = Depends(require("admin", "teacher")), s: Session = Depends(get_session)):
-    """What the school's plan gives it today (and until when), for its own staff."""
+    """What the school's plan (from UMS) gives it today, for its own staff."""
     from .. import services_terms as terms
 
     return terms.effective(s.get(School, who.school))
@@ -102,22 +55,11 @@ def my_school(who: Principal = Depends(require("admin", "teacher")), s: Session 
 
 @router.patch("/school")
 def update_school(body: dict[str, Any] = Body(...), who: Principal = Depends(require("admin", "teacher")), s: Session = Depends(get_session), cfg: Settings = Depends(get_settings)):
-    """Change my school: `autoApprove` (teachers and admins; only files that arrive afterwards are affected) and/or `name`
-    (school admins only; the display name only, the school ID and code stay). Everything is checked before anything changes."""
+    """Change my school's Kerf setting `autoApprove` (only files that arrive afterwards are affected). The school's name is UMS's."""
     school = s.get(School, who.school)
-    if "name" not in body and "autoApprove" not in body:
-        raise ApiError(422, "invalid", "Send autoApprove: true or false, or name.")
-    name = None
-    if "name" in body:
-        if who.role != "admin":
-            raise ApiError(403, "forbidden", "Only a school admin can rename the school.")
-        name = ss.clean_school_name(body["name"])
-    if "autoApprove" in body and not isinstance(body["autoApprove"], bool):
-        raise ApiError(422, "invalid", "Send autoApprove: true or false.")
-    if name is not None:
-        school.name = name
-    if "autoApprove" in body:
-        school.auto_approve = body["autoApprove"]
+    if set(body) != {"autoApprove"} or not isinstance(body["autoApprove"], bool):
+        raise ApiError(422, "invalid", "Send autoApprove: true or false. The school's name is changed in the school account.")
+    school.auto_approve = body["autoApprove"]
     return ss.school_doc(school, cfg.auto_approve_default)
 
 

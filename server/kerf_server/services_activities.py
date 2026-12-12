@@ -29,7 +29,7 @@ def owned_class(s: Session, who, code: str) -> SchoolClass:
         if not teaches(s, who, c):  # type: ignore[arg-type]
             raise ApiError(404, "not_found", "There is no such class.")
         return c  # type: ignore[return-value]
-    if c is None or c.school_id != who.school or (c.teacher_id is not None and c.teacher_id != who.id and not who.is_admin):
+    if c is None or c.school_id != who.school:
         raise ApiError(404, "not_found", "There is no such class.")
     return c
 

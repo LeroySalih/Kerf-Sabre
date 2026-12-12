@@ -46,3 +46,18 @@ def auth(token: str) -> dict[str, str]:
 def _stored_tokens_for_tests(monkeypatch):
     """A running server is DINO-only by default; most tests (and the kerf-admin CLI they run) use stored tokens. test_sso.py asks for DINO itself."""
     monkeypatch.setenv("KERF_AUTH_MODE", "pins")
+
+
+@pytest.fixture(autouse=True)
+def _ums_memory():
+    """Plans and names from UMS live in memory only: each test starts with none."""
+    from kerf_server import services_terms, ums_live
+
+    services_terms.UMS_PLANS.clear()
+    ums_live.SCHOOL_NAMES.clear()
+    ums_live.CLASS_NAMES.clear()
+    yield
+    services_terms.UMS_PLANS.clear()
+    services_terms.FETCH = None
+    ums_live.SCHOOL_NAMES.clear()
+    ums_live.CLASS_NAMES.clear()

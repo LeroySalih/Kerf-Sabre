@@ -12,6 +12,7 @@ from datetime import timedelta
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from .ums_live import class_name
 from .config import Settings
 from .db import as_utc, utcnow
 from .errors import ApiError
@@ -142,11 +143,11 @@ def groups_by_pupil(s: Session, school: str | None, pupil_ids) -> dict[str, list
     for pid in ids:  # UMS classes, from each pupil's own UMS sign-in
         for c in pupil_rows(s, pid):
             if c.school_id == school:
-                out.setdefault(pid, []).append({"code": c.code, "label": c.label})
-    q = (select(GroupMember.pupil_id, SchoolClass.code, SchoolClass.label).join(SchoolClass, SchoolClass.code == GroupMember.class_code)
+                out.setdefault(pid, []).append({"code": c.code, "label": class_name(c)})
+    q = (select(GroupMember.pupil_id, SchoolClass.code).join(SchoolClass, SchoolClass.code == GroupMember.class_code)
          .where(GroupMember.pupil_id.in_(ids), SchoolClass.school_id == school, SchoolClass.archived.is_not(True)).order_by(SchoolClass.code))
-    for pid, code, label in s.execute(q):
-        out.setdefault(pid, []).append({"code": code, "label": label})
+    for pid, code in s.execute(q):
+        out.setdefault(pid, []).append({"code": code, "label": None})
     return out
 
 
@@ -185,31 +186,20 @@ def not_external(c: SchoolClass) -> None:
 
 
 def join_code_of(c: SchoolClass) -> str | None:
-    """The code pupils type to sign in with a Pupil Card or ask to join. None for a UMS class or a group imported from DINO:
-    their pupils come from the school account, so nobody joins them by code."""
+    """The code a development server's pupils type to sign in (the group's code). None for a UMS class or a group imported from
+    DINO: their pupils join in the school account."""
     if c.source in ("dino", "ums"):
         return None
-    return c.join_code or c.code
+    return c.code
 
 
 def class_info(s: Session, c: SchoolClass, pupil_count: int, join_requests: int | None = None) -> dict:
     """`join_requests`: pupils waiting to join (counted here when not given)."""
     if join_requests is None:
         join_requests = 0  # Kerf's own groups take no join requests any more (pupils join classes in the school account)
-    return {"code": c.code, "joinCode": join_code_of(c), "label": c.label, "teacherId": c.teacher_id,
-            "teacherName": people.staff_name(s, c.school_id, c.teacher_id), "pupilCount": pupil_count,
+    return {"code": c.code, "joinCode": join_code_of(c), "label": class_name(c), "teacherId": None, "teacherName": None, "pupilCount": pupil_count,
             "requireApproval": c.require_approval is not False, "archived": bool(c.archived), "source": c.source or "manual", "laser": bool(c.laser),
             "joinRequests": join_requests}
-
-
-def _check_join_code(s: Session, school: str | None, join_code: str, except_code: str | None = None) -> str:
-    if not CODE_RE.match(join_code or ""):
-        raise ApiError(422, "invalid", "A group code is letters, digits, - and _ (up to 32).")
-    jc = norm_code(join_code)
-    for other in s.scalars(select(SchoolClass).where(SchoolClass.school_id == school)):
-        if other.code != except_code and join_code_of(other) == jc:
-            raise ApiError(409, "conflict", f"Another group in your school already uses the code {jc}.")
-    return jc
 
 
 def new_group_code(s: Session, school: str | None) -> str:
@@ -218,7 +208,7 @@ def new_group_code(s: Session, school: str | None) -> str:
 
     for _ in range(200):
         code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(5))
-        if s.get(SchoolClass, code) is None and s.scalar(select(SchoolClass).where(SchoolClass.school_id == school, SchoolClass.join_code == code)) is None:
+        if s.get(SchoolClass, code) is None:
             return code
     raise ApiError(500, "error", "Could not make a group code. Try again.")
 
@@ -231,14 +221,10 @@ def update_class(s: Session, code: str, teacher_id: str | None, label: str | Non
                  join_code: str | None = None, archived: bool | None = None) -> SchoolClass:
     c = get_class(s, code, teacher_id, school)
     if join_code is not None or label is not None:
-        not_external(c)
-    if label is not None:
-        c.label = label.strip()[:128] or None
+        not_external(c)  # a UMS class: 409 ums_class
+        raise ApiError(422, "invalid", "A class's name and join code are the school account's: change them there.")
     if require_approval is not None:
         c.require_approval = require_approval
-    if join_code is not None:
-        jc = _check_join_code(s, c.school_id, join_code, except_code=c.code)
-        c.join_code = None if jc == c.code else jc
     if archived is not None and bool(archived) != bool(c.archived):
         if not archived:
             from .services_schools import check_limit
@@ -265,9 +251,7 @@ def create_class(s: Session, code: str | None, label: str | None, teacher_id: st
     code = norm_code(code)
     if s.get(SchoolClass, code) is not None:
         raise ApiError(409, "conflict", f"The class {code} already exists.")
-    jc = _check_join_code(s, school, join_code or code)
-    c = SchoolClass(code=code, label=(label or "").strip()[:128] or None, teacher_id=teacher_id, require_approval=require_approval, school_id=school,
-                    join_code=None if jc == code else jc, archived=False, source=source, source_id=source_id)
+    c = SchoolClass(code=code, require_approval=require_approval, school_id=school, archived=False, source=source, source_id=source_id)
     s.add(c)
     s.flush()
     return c
@@ -277,7 +261,7 @@ def get_class(s: Session, code: str, teacher_id: str | None = None, school: str 
     """The class. With a school, only that school's classes are visible; with a teacher ID, only that teacher's own (and
     shared) ones. Anything else looks like it doesn't exist. An admin passes no teacher ID: they see their whole school."""
     c = s.get(SchoolClass, norm_code(code))
-    if c is None or (school is not None and c.school_id != school) or (teacher_id is not None and c.teacher_id is not None and c.teacher_id != teacher_id):
+    if c is None or (school is not None and c.school_id != school):
         raise ApiError(404, "not_found", f"There is no class {norm_code(code)}.")
     return c
 
@@ -386,7 +370,7 @@ def _may_manage(s: Session, pupil: Pupil, teacher_id: str | None, school: str | 
     """Is this pupil in a group of `school` that this teacher looks after (theirs or shared)? No teacher ID: any group of the school."""
     for code in groups_of(s, pupil.pupil_id, active_only=False):
         c = s.get(SchoolClass, code)
-        if c is not None and (school is None or c.school_id == school) and (teacher_id is None or c.teacher_id is None or c.teacher_id == teacher_id):
+        if c is not None and (school is None or c.school_id == school):
             return True
     return False
 

@@ -23,7 +23,7 @@ def world(tmp_path) -> Database:
     db.create_all()
     seed(db, cfg)
     with db.session() as s:
-        s.add(SchoolClass(code="9B", school_id="main", teacher_id="st-abc"))
+        s.add(SchoolClass(code="9B", school_id="main"))
         s.flush()
         s.add(StaffAccount(person_id="st-abc", school_id="main", email="Teacher@Westfield.example", role="teacher"))
         s.add(Pupil(pupil_id="P001", class_code="9B", pin_hash="x"))
@@ -67,7 +67,7 @@ def test_apply_rekeys_everywhere_and_a_rerun_is_a_no_op(tmp_path):
         assert s.get(GroupMember, ("9B", PUPIL_UMS)) is not None
         job = s.get(Job, "job-1")
         assert job.pupil_id == PUPIL_UMS and job.approved_by == STAFF_UMS
-        assert s.get(StaffAccount, STAFF_UMS) is not None and s.get(SchoolClass, "9B").teacher_id == STAFF_UMS
+        assert s.get(StaffAccount, STAFF_UMS) is not None
         assert s.get(Identity, ("dino", "dino-p001")).person_id == PUPIL_UMS
         assert s.get(Identity, ("ums", PUPIL_UMS)) is not None and s.get(Identity, ("ums", DINO_ID)) is not None
         assert {m.old_id for m in s.scalars(select(UmsMigration))} == {"P001", "st-abc"}
@@ -104,7 +104,7 @@ def test_linking_takes_the_group_back_from_an_empty_school_a_sign_in_made(tmp_pa
     from kerf_server.ums import deadline
 
     with db.session() as s:
-        made = create_school(s, "bisak-senior", "BISAK (Senior)", plan="paid")
+        made = create_school(s, "bisak-senior")
         made.ums_group_id = GROUP
         s.add(Token(token_hash="h", role="admin", subject_id=DINO_ID, school_id="bisak-senior", method="ums"))
         s.add(UmsSession(id="x", stage="active", school_id="bisak-senior", person_id=DINO_ID, expires_at=deadline(minutes=5)))
@@ -128,7 +128,7 @@ def test_a_school_with_work_is_never_removed(tmp_path):
         s.get(School, "main").ums_group_id = GROUP
         from kerf_server.services_schools import create_school
 
-        create_school(s, "other", "Other")
+        create_school(s, "other")
     with pytest.raises(SystemExit):
         run(db, read_map(ums_map()), [("other", GROUP)], apply=True, out=lambda _: None)
 

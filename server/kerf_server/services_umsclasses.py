@@ -54,17 +54,18 @@ def linked(s: Session, school: str | None, ums_id: str) -> SchoolClass | None:
 
 
 def link(s: Session, school: str | None, ums_id: str, name: str | None = None) -> SchoolClass:
-    """The Kerf row for a UMS class, made on first sight (needs approval, not a laser group). Its label follows the UMS name."""
+    """The Kerf row for a UMS class, made on first sight (needs approval, not a laser group). Its name stays UMS's (held in memory)."""
     from .services_classes import new_group_code
+    from .ums_live import CLASS_NAMES
 
+    if name:
+        CLASS_NAMES[ums_id] = name[:128]
     row = linked(s, school, ums_id)
     if row is None:
-        row = SchoolClass(code=new_group_code(s, school), label=(name or None), school_id=school, teacher_id=None, require_approval=True,
-                          join_code=None, archived=False, source=SOURCE, source_id=ums_id, laser=False)
+        row = SchoolClass(code=new_group_code(s, school), school_id=school, require_approval=True, archived=False, source=SOURCE,
+                          source_id=ums_id, laser=False)
         s.add(row)
         s.flush()
-    elif name and row.label != name:
-        row.label = name
     return row
 
 
@@ -323,9 +324,9 @@ def class_list(s: Session, rosters: Rosters | None, who: Principal) -> list[Scho
 
 def pupils(s: Session, rosters: Rosters | None, who: Principal, c: SchoolClass) -> list[dict[str, Any]]:
     doc = need(rosters).members(who, c.source_id)  # type: ignore[arg-type]
-    name = doc["class"].get("name") or doc["class"].get("code")
-    if name and c.label != name:
-        c.label = name
+    from .ums_live import note_classes
+
+    note_classes([{"id": c.source_id, "name": doc["class"].get("name"), "code": doc["class"].get("code")}])
     out = []
     for m in sorted((m for m in doc["members"] if m.get("role") == "pupil"), key=lambda m: (m.get("pupil_code") or "", m["person_id"])):
         out.append({"pupilId": m["person_id"], "pupilCode": m.get("pupil_code"), "lastLogin": None, "locked": False, "groups": [c.code],

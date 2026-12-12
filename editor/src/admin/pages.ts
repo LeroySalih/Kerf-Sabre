@@ -7,20 +7,19 @@ import { profileFromForm, stationFields } from "../machineform";
 import { opText } from "../materialform";
 import { openMaterialDialog } from "./materialdialog";
 import { presetLabel, type Preset } from "../presets";
-import { checkSchoolName } from "./schoolname";
-import { termsFields, termsFromForm, termsText, type Terms } from "../termsform";
+import { termsText } from "../termsform";
 import { applyFilter, filterBar } from "../queuefilter";
 import { btn, el, fillWindow, modal, msg, shortDate } from "../dom";
 import { mountQueue } from "../stationui";
 import { previewSvg } from "../stationlogic";
 import {
-  addStaff, classActivities, classPupils, controlStation, disconnectStation, cutterCommand, cutterKinds, deleteMachine, getMachineDoc, listMachines, makeCutterPackage, putMachine, createClass, createSchool, mySchool, setAutoApprove, renameSchool, listPresets, createPreset, putPreset, describeDuration, listClasses, listQueue, listSchools, listStaff, listStations,
-  listJobsByStatus, pupilLabel, requeueJob, updateSchool, getDefaultTerms, setDefaultTerms, archivedPupils, deletePupilForever, getSchoolTerms, setSchoolTerms, myTerms, isPaid, hasActivities, deletePreset, STATUS_TEXT, removePupil, revokeStaff, updateClass,
+  addStaff, classActivities, classPupils, controlStation, disconnectStation, cutterCommand, cutterKinds, deleteMachine, getMachineDoc, listMachines, makeCutterPackage, putMachine, createClass, createSchool, mySchool, setAutoApprove, listPresets, createPreset, putPreset, describeDuration, listClasses, listQueue, listSchools, listStaff, listStations,
+  listJobsByStatus, pupilLabel, requeueJob, archivedPupils, deletePupilForever, myTerms, isPaid, hasActivities, deletePreset, STATUS_TEXT, removePupil, revokeStaff, updateClass,
   type Activity, type CutterKind, type JobSummary, type Session, type StationInfo,
   downloadExport,
 } from "../server";
 
-export interface Ctx { session: Session; school: string; go: (key: string) => void; /** The school has a new name: the Admin header shows it at once. */ renamed?: (name: string) => void }
+export interface Ctx { session: Session; school: string; go: (key: string) => void }
 export interface Page { key: string; title: string; lead: string; mount: (host: HTMLElement, ctx: Ctx) => void | (() => void) }
 
 const fail = (host: HTMLElement, e: unknown) => host.replaceChildren(el("p", { class: "ad-err" }, msg(e)));
@@ -107,14 +106,13 @@ const classes: Page = {
       const bar = el("div", { class: "ad-bar" }, btn("New class…", () => void (async () => {
         const v = await openDialog("New class", [
           { key: "code", label: "Class code (optional)", type: "text", value: "", hint: "Letters, digits, - and _. Leave blank and Kerf makes one. Pupils type it to sign in" },
-          { key: "label", label: "Note (optional)", type: "text", value: "", hint: "For you, e.g. Year 9 set 2. Not a pupil name" },
           ...(isPaid(s) ? [{ key: "approval", label: "Files from this class", type: "select" as const, value: "yes", options: APPROVAL.map((a) => ({ value: a.v, label: a.text })) }] : []),
         ], { ok: "Create" });
-        if (v) await attempt(() => createClass(s, String(v.code ?? "").trim(), String(v.label ?? "").trim(), v.approval !== "no"), redraw);
+        if (v) await attempt(() => createClass(s, String(v.code ?? "").trim(), v.approval !== "no"), redraw);
       })(), "on"),
       btn(showArchived ? "Show current classes" : "Show archived classes", () => { showArchived = !showArchived; redraw(); }));
       if (!list.length) return host.replaceChildren(bar, empty(showArchived ? "No archived classes." : "No classes yet. Create one, then add the pupils' IDs."));
-      const head = ["Class", "Join code", "Note", "Teacher", "Pupils", ...(isPaid(s) ? ["Files from this class"] : []), ...(pickLaser ? ["Laser group"] : []), ""];
+      const head = ["Class", "Join code", "Name", "Pupils", ...(isPaid(s) ? ["Files from this class"] : []), ...(pickLaser ? ["Laser group"] : []), ""];
       host.replaceChildren(bar, table(head, list.map((c) => {
         const sel = el("select", { "aria-label": `Approval for ${c.code}` }, ...APPROVAL.map((a) => new Option(a.text, a.v)));
         sel.value = c.requireApproval === false ? "no" : "yes";
@@ -124,14 +122,6 @@ const classes: Page = {
         laser.addEventListener("change", () => void attempt(() => updateClass(s, c.code, { laser: laser.checked }), redraw));
         const fromDino = c.source === "dino"; // imported from DINO before UMS, waiting to be linked to its UMS class
         const ums = c.source === "ums"; // name and pupils come from the school account
-        const edit = btn("Edit…", () => void (async () => {
-          const v = await openDialog(`Class ${c.code}`, [
-            { key: "label", label: "Note", type: "text", value: c.label ?? "", hint: "e.g. Year 10 set 2 after moving up a year" },
-            // a group from DINO has no join code: its pupils come from DINO
-            ...(fromDino ? [] : [{ key: "joinCode", label: "Join code", type: "text" as const, value: c.joinCode ?? c.code, hint: "What pupils type to sign in. Unique in your school" }]),
-          ], { ok: "Save" });
-          if (v) await attempt(() => updateClass(s, c.code, { label: String(v.label ?? "").trim(), ...(fromDino ? {} : { joinCode: String(v.joinCode ?? "").trim() || c.code }) }), redraw);
-        })());
         // the join code column: a class from the school account is joined there, with its UMS code or link (when UMS gives them)
         const join = ums ? (c.joinCode || c.joinLink ? el("span", { title: "Pupils join this class in your school account" }, ...(c.joinCode ? [el("code", {}, c.joinCode)] : []), ...(c.joinLink ? [" ", el("a", { href: c.joinLink, target: "_blank", rel: "noopener" }, "join link")] : []))
           : el("span", { class: "hint", title: "Its pupils come from your school account" }, "School account"))
@@ -141,11 +131,11 @@ const classes: Page = {
           if (!c.archived && !confirm(`Archive ${c.code}? Its pupils can no longer sign in through it; their files and work are kept.`)) return;
           void attempt(() => updateClass(s, c.code, { archived: !c.archived }), redraw);
         });
-        return el("tr", {}, cell(el("b", {}, c.code)), cell(join), cell(c.label ?? ""), cell(ums ? "" : c.teacherId ? el("span", { title: c.teacherId }, c.teacherName ?? c.teacherId) : "shared"), cell(c.pupilCount == null ? "" : String(c.pupilCount), ...(c.joinRequests ? [" ", el("span", { class: "st-dot wait", title: "Open Pupils… to let them in" }, waitingText(c.joinRequests))] : [])),
+        return el("tr", {}, cell(el("b", {}, c.code)), cell(join), cell(c.label ?? ""), cell(c.pupilCount == null ? "" : String(c.pupilCount), ...(c.joinRequests ? [" ", el("span", { class: "st-dot wait", title: "Open Pupils… to let them in" }, waitingText(c.joinRequests))] : [])),
           ...(isPaid(s) ? [cell(sel)] : []), ...(pickLaser ? [cell(laser)] : []),
           actions(btn("Pupils…", () => openClasses(s, { openFile: lookAtFile }, c.code)),
             ...(hasActivities(s) ? [btn("Activities…", () => void openClassWork(s, c.code, { openFile: lookAtFile }, "activities")), btn("Progress…", () => void openClassWork(s, c.code, { openFile: lookAtFile }, "progress"))] : []),
-            ...(fromDino || ums ? [] : [edit]), archive));
+            archive));
       })), ...(isPaid(s) ? [el("p", { class: "hint" }, "Changing the approval setting only affects files sent from now on. Files already waiting stay as they are.")] : []),
       ...(pickLaser ? [el("p", { class: "hint" }, `Your plan lets up to ${laserLimit} class${laserLimit === 1 ? "" : "es"} send files to the laser. Tick them under "Laser group".`)] : []));
     };
@@ -461,7 +451,7 @@ export const stationPages: Page = {
 // ---------------------------------------------------------------- schools (platform owner)
 
 const schools: Page = {
-  key: "schools", title: "Schools", lead: "Every school on Kerf, its school code and its plan. Free schools have the free tools; a paid school also has the queue, lasers, Station pages, camera, activities and approval. You see nothing inside a school.",
+  key: "schools", title: "Schools", lead: "Every school on Kerf and its plan. Names and plans come from the school account (dino-ums): set them there. A name shows once someone from the school has signed in since Kerf last started. You see nothing inside a school.",
   mount(host, ctx) {
     const s = ctx.session;
     const draw = async () => {
@@ -470,23 +460,14 @@ const schools: Page = {
       const bar = el("div", { class: "ad-bar" }, btn("New school…", () => void (async () => {
         const v = await openDialog("New school", [
           { key: "id", label: "School ID", type: "text", value: "", hint: "Lower-case letters, digits and -, e.g. westfield-high" },
-          { key: "name", label: "Name", type: "text", value: "" },
+          { key: "group", label: "School account group ID", type: "text", value: "", hint: "The school's group in dino-ums. A school's first sign-in also makes its Kerf school" },
         ], { ok: "Create" });
-        if (!v || !String(v.id).trim() || !String(v.name).trim()) return;
-        await attempt(() => createSchool(s, String(v.id).trim(), String(v.name).trim()), redraw);
+        if (!v || !String(v.id).trim()) return;
+        await attempt(() => createSchool(s, String(v.id).trim(), String(v.group ?? "").trim() || undefined), redraw);
       })(), "on"));
-      host.replaceChildren(bar, list.length ? table(["ID", "Name", "School code", "Plan", "Created", ""], list.map((x) => {
-        const plan = el("select", { "aria-label": `Plan for ${x.name}` }, new Option("Free", "free"), new Option("Paid", "paid")) as HTMLSelectElement;
-        plan.value = x.plan ?? "paid";
-        plan.addEventListener("change", () => {
-          const want = plan.value as "free" | "paid";
-          if (!confirm(`Put ${x.name} on the ${want} plan?${want === "free" ? " Its queue, lasers, Station pages, camera, activities and approval stop working." : ""}`)) { plan.value = x.plan ?? "paid"; return; }
-          void attempt(() => updateSchool(s, x.id, { plan: want }), redraw);
-        });
-        const terms = btn("Terms…", () => void editSchoolTerms(s, x.id, x.name).then(redraw));
-        return el("tr", {}, cell(el("b", {}, x.id)), cell(x.name), cell(el("code", {}, x.code ?? "")), cell(plan), cell(x.createdAt ? new Date(x.createdAt).toLocaleDateString() : ""),
-          actions(...(x.plan === "free" ? [terms] : [])));
-      })) : empty("No schools yet."));
+      host.replaceChildren(bar, list.length ? table(["ID", "Name", "School account group", "Plan", "Created"], list.map((x) =>
+        el("tr", {}, cell(el("b", {}, x.id)), cell(x.name ?? ""), cell(el("code", {}, x.umsGroupId ?? "not linked")), cell(x.plan === "free" ? "Free" : "Paid"),
+          cell(x.createdAt ? new Date(x.createdAt).toLocaleDateString() : "")))) : empty("No schools yet."));
     };
     void draw().catch((e) => fail(host, e));
   },
@@ -506,38 +487,6 @@ export function pagesFor(role: string, features: Features | string | null | unde
   return role === "admin" ? [...base, ...(f.laser ? [stationPages] : []), schoolPage, ...(f.laser ? [staff] : [])] : base;
 }
 
-/** The Platform: one school's own terms (a free school's copy of the default, made when it registered). */
-async function editSchoolTerms(s: Session, id: string, name: string): Promise<void> {
-  try {
-    const cur = await getSchoolTerms(s, id);
-    const base: Terms = cur.terms ?? await getDefaultTerms(s);
-    const v = await openDialog(`Terms for ${name}`, termsFields(base, false), { ok: "Save" });
-    if (!v) return;
-    const saved = await setSchoolTerms(s, id, termsFromForm(v, false));
-    await infoDialog(`${name} now has`, [termsText(saved.now), ...saved.now.grants.map((g) => `${g.label}${g.until ? ` until ${new Date(g.until).toLocaleDateString()}` : ""}`)]);
-  } catch (e) { await infoDialog("That didn't work", [msg(e)]); }
-}
-
-/** The Platform: Kerf's default terms, copied to each new free school when it registers. */
-const defaultTerms: Page = {
-  key: "terms", title: "Default terms", lead: "What a free school gets when it registers. The school keeps a copy: changing these later does not change schools that already exist (use Terms… on the Schools page for one school).",
-  mount(host, ctx) {
-    const s = ctx.session;
-    const draw = async () => {
-      const t = await getDefaultTerms(s);
-      const redraw = () => void draw().catch((e) => fail(host, e));
-      host.replaceChildren(el("div", { class: "ad-card" }, el("p", {}, el("b", {}, "Always: "), termsText(t)),
-        ...t.grants.map((g) => el("p", {}, el("b", {}, `${g.label}: `), `for ${g.months} month${g.months === 1 ? "" : "s"} from registration, `, termsText({ features: { laser: !!g.features.laser, activities: !!g.features.activities }, limits: g.limits as Record<string, number | null> }).replace(" · no limits", ""))),
-        el("div", { class: "ad-bar" }, btn("Change…", () => void (async () => {
-          const v = await openDialog("Default terms for new schools", termsFields(t, true), { ok: "Save" });
-          if (!v) return;
-          await attempt(async () => { await setDefaultTerms(s, termsFromForm(v, true)); }, redraw);
-        })(), "on"))));
-    };
-    void draw().catch((e) => fail(host, e));
-  },
-};
-
 /** School admins: the school's name and plan. Sign-in is the school account's (dino-ums), so there is nothing to set here. */
 const schoolPage: Page = {
   key: "school", title: "School", lead: "Your school's name and plan. Everyone signs in with the school account; staff, pupils and classes are managed there.",
@@ -546,29 +495,16 @@ const schoolPage: Page = {
     const draw = async () => {
       const [sc, now] = await Promise.all([mySchool(s), myTerms(s).catch(() => null)]);
       const redraw = () => void draw().catch((e) => fail(host, e));
-      const rename = () => void (async () => {
-        let value = sc.name, problem = "";
-        for (;;) {
-          const v = await openDialog("Rename the school", [{ key: "name", label: "School name", type: "text", value }], { ok: "Save", intro: problem || "Up to 128 characters. The school code stays the same." });
-          if (!v) return;
-          value = String(v.name ?? "");
-          const c = checkSchoolName(value);
-          if ("error" in c) { problem = c.error; continue; }
-          if (c.name === sc.name) return;
-          await attempt(async () => { const saved = await renameSchool(s, c.name); ctx.renamed?.(saved.name); }, redraw);
-          return;
-        }
-      })();
-      const title = el("h3", {}, sc.name);
-      const nameRow = s.role === "admin" ? el("div", { class: "ad-bar" }, title, btn("Rename…", rename)) : title;
+      const nameRow = el("h3", {}, sc.name ?? ctx.school);
       host.replaceChildren(
         el("div", { class: "ad-card" }, nameRow,
           el("p", {}, `Plan: ${sc.plan === "free" ? "Free" : "Paid (everything, no limits)"}`),
-          ...(now && !now.paid ? [el("p", {}, termsText(now)), ...now.grants.map((g) => el("p", { class: "hint" }, `${g.label}${g.until ? `, until ${new Date(g.until).toLocaleDateString()}` : ""}`))] : [])));
+          ...(now && !now.paid ? [el("p", {}, termsText(now))] : []),
+          el("p", { class: "hint" }, "The name and plan are your school account's: change them there.")));
     };
     void draw().catch((e) => fail(host, e));
   },
 };
 
 /** The Platform site (Kerf's site admins only): all schools. */
-export const platformPages = (): Page[] => [schools, defaultTerms];
+export const platformPages = (): Page[] => [schools];

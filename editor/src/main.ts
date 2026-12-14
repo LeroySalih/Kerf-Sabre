@@ -2296,6 +2296,14 @@ server = initServerUi({
 });
 
 paper.view.onResize = fit;
+// paper.js only re-sizes the canvas on a window resize, but the stage can change size without one (the bars above it filling in
+// after start-up, a notice appearing). Then CSS stretched the canvas to the stage and shapes looked squashed (circles drawn as
+// ovals) until the window was resized. Follow the stage itself instead.
+const stageEl = canvas.parentElement!;
+new ResizeObserver(() => {
+  const w = stageEl.clientWidth, h = stageEl.clientHeight;
+  if (w > 0 && h > 0 && (Math.round(paper.view.viewSize.width) !== w || Math.round(paper.view.viewSize.height) !== h)) paper.view.viewSize = new paper.Size(w, h);
+}).observe(stageEl);
 fit();
 fillFontSelect();
 loadBundledFonts(async (file) => (await fetch(`/fonts/${file}`)).arrayBuffer())

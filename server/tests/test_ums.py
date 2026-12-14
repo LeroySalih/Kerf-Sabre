@@ -241,6 +241,25 @@ class TestTheWayIn:
         r = come_back(uc, go_to_keycloak(uc))
         assert r.status_code == 400 and "no role" in r.text
 
+    def test_no_group_offers_a_sign_out_of_the_school_account(self, uc, idp):
+        idp.groups = []
+        r = come_back(uc, go_to_keycloak(uc, "admin"))
+        assert r.status_code == 400 and "not in a school or group" in r.text
+        assert 'action="/api/v1/auth/ums/sign-out"' in r.text and 'name="app" value="admin"' in r.text and ">Sign out</button>" in r.text
+
+    def test_sign_out_goes_to_keycloak_and_back_to_the_sign_in_page(self, uc):
+        r = uc.get("/api/v1/auth/ums/sign-out?app=admin", follow_redirects=False)
+        assert r.status_code == 303
+        loc = urllib.parse.urlsplit(r.headers["location"])
+        assert f"{loc.scheme}://{loc.netloc}{loc.path}" == f"{KC}/protocol/openid-connect/logout"
+        q = dict(urllib.parse.parse_qsl(loc.query))
+        assert q == {"client_id": "kerf-sabre", "post_logout_redirect_uri": f"{PUBLIC}/sign-in?app=admin"}
+
+    def test_sign_out_only_goes_back_to_a_known_page(self, uc):
+        r = uc.get("/api/v1/auth/ums/sign-out?app=https://evil.example", follow_redirects=False)
+        q = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(r.headers["location"]).query))
+        assert q["post_logout_redirect_uri"] == f"{PUBLIC}/sign-in?app=editor"
+
     def test_pupil_of_a_school_not_on_kerf_is_turned_away(self, uc, idp):
         idp.caps[G1] = [{"r": "pupil", "school": "s1", "classes": []}]
         r = come_back(uc, go_to_keycloak(uc))

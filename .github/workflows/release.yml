@@ -1,0 +1,96 @@
+# Release: Leroy's one gate. Run it from the Actions tab (Release -> Run workflow)
+# with the claude/* branch he previewed. In order:
+#   1. checks Leroy started it himself (on a private repo, where GitHub's personal plans
+#      have no required reviewers, that IS the approval), and on a public repo also waits
+#      for his approval (environment "production": required reviewer)
+#   2. merges the branch into main and runs scripts/release-test.sh (Server, Cutter and Editor
+#      tests, the Editor build, then the Docker image with a smoke test)
+#   3. if that passes: pushes main, merges main into prod by pull request, and
+#      sets the "dino/release" status on the released commit
+# dino.ksa's agent deploys prod only after the dashboard has checked that
+# status against this run (right workflow, from main, approved or started by Leroy).
+# GitHub holds no keys to the servers.
+name: Release
+run-name: Release ${{ inputs.branch }}
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: Branch you previewed (claude/...)
+        required: true
+      sha:
+        description: Commit you previewed (optional, 7 or more characters)
+        required: false
+concurrency:
+  group: release
+  cancel-in-progress: false
+permissions: {}
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    # A normal run takes about 10 minutes; a stuck install or test fails after this instead of
+    # holding the release queue for GitHub's default 6 hours.
+    timeout-minutes: 45
+    environment: production
+    permissions:
+      contents: write
+      pull-requests: write
+      statuses: write
+    steps:
+      - name: Started by Leroy
+        env:
+          APPROVERS: LeroySalih
+          STARTED_BY: ${{ github.actor }}
+          THIS_ATTEMPT_BY: ${{ github.triggering_actor }}
+        run: |
+          set -euo pipefail
+          for who in "$STARTED_BY" "$THIS_ATTEMPT_BY"; do
+            ok=0
+            for a in $APPROVERS; do [ "${who,,}" = "${a,,}" ] && ok=1; done
+            if [ "$ok" != 1 ]; then echo "::error::Only $APPROVERS may start or re-run a release (this one: $who)."; exit 1; fi
+          done
+          echo "Started by $STARTED_BY."
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Merge the branch into main
+        env:
+          BRANCH: ${{ inputs.branch }}
+          SHA: ${{ inputs.sha }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$BRANCH" =~ ^[A-Za-z0-9._/-]+$ || "$BRANCH" == main || "$BRANCH" == prod ]]; then echo "::error::Not a branch to release: $BRANCH"; exit 1; fi
+          git config user.name "dino release"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch origin "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH"
+          tip=$(git rev-parse "origin/$BRANCH")
+          if [ -n "$SHA" ] && [[ "$tip" != "$SHA"* ]]; then echo "::error::$BRANCH is now at ${tip:0:7}, not the previewed $SHA. Look at the preview again, then release."; exit 1; fi
+          git merge --no-ff -m "Release $BRANCH (${tip:0:7})" "origin/$BRANCH"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Test
+        timeout-minutes: 25
+        run: bash scripts/release-test.sh
+      - name: Move main and prod
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ inputs.branch }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          git push origin HEAD:main
+          merged=$(git rev-parse HEAD)
+          url=$(gh pr list --base prod --head main --state open --json url --jq '.[0].url // empty')
+          [ -n "$url" ] || url=$(gh pr create --base prod --head main --title "Release $BRANCH (${merged:0:7})" --body "Approved and tested in $RUN_URL")
+          gh pr merge "$url" --merge --match-head-commit "$merged"
+          released=$(gh api "repos/$REPO/branches/prod" --jq .commit.sha)
+          gh api "repos/$REPO/statuses/$released" -f state=success -f context=dino/release \
+            -f description="Approved and tested; dino.ksa deploys it" -f target_url="$RUN_URL" >/dev/null
+          echo "Released ${released:0:7} to prod." >> "$GITHUB_STEP_SUMMARY"

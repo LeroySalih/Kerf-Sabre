@@ -1,0 +1,14 @@
+# The preview copy on the coding server (kerf-preview.mr-salih.org), laid over
+# ../server/deploy/docker-compose.cloudflare.yml by scripts/preview.sh. It shows the newest pushed claude/* branch.
+# Its own project, container name, image tag and data volume (kerf-sabre-preview_kerf-data: never the live data),
+# and no host port: coding's Cloudflare tunnel reaches kerf-preview:8000 on the dino-app network.
+# Settings come from the preview folder's own .env (made by the dashboard's Add repo from deploy/dino-app.json).
+name: kerf-sabre-preview
+services:
+  kerf:
+    image: kerf-sabre:preview
+    container_name: kerf-sabre-preview
+    networks: !override
+      default:
+      dino-app:
+        aliases: [kerf-preview]

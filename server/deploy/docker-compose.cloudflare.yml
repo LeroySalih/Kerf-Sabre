@@ -2,11 +2,20 @@
 # No Caddy: Cloudflare provides the hostname and HTTPS. Tunnel route Service URL: http://kerf-server:8000
 # Run from server/deploy:   docker compose -f docker-compose.cloudflare.yml up -d --build   (never --remove-orphans: it would remove the tunnel, which runs from its own compose file)
 # `dino-app` must be the Docker network cloudflared is on (docker inspect cloudflared --format '{{json .NetworkSettings.Networks}}').
+#
+# The live copy (dino.ksa, /opt/kerf-sabre) runs this through scripts/deploy.sh. The project is named
+# "deploy" on purpose: the live data is in the volume deploy_kerf-data. The preview (deploy/preview.compose.yml)
+# and the release test (scripts/release-test/compose.yml) lay their own name, image, volume and network over it.
+# Settings: the repo's root .env (the release flow puts it there), else server/deploy/.env (the older place).
+name: deploy
 services:
   kerf:
     build: {context: ../.., dockerfile: server/Dockerfile}
+    image: kerf-sabre:latest
     restart: unless-stopped
-    env_file: .env
+    env_file:
+      - {path: .env, required: false}
+      - {path: ../../.env, required: false}
     environment:
       KERF_CUTTER_ZIP: /cutter-build/kerf-cutter.zip   # the Windows Cutter that the Admin site offers (built by ../../deploy.sh); the pretend Cutter if it is missing
       KERF_FORWARDED_ALLOW_IPS: "*"   # any container on dino-app can reach this, which is fine on a private host

@@ -1,0 +1,47 @@
+{
+  "name": "kerf-sabre",
+  "repo": "LeroySalih/Kerf-Sabre",
+  "description": "Kerf (kerf.mr-salih.org): live, follows prod. Back up, pull, build, check; back to the previous image and database on failure.",
+  "approvers": ["LeroySalih"],
+  "prod": {
+    "server": "dino",
+    "dir": "/opt/kerf-sabre",
+    "command": "bash scripts/deploy.sh",
+    "timeoutMinutes": 30,
+    "hostname": "kerf.mr-salih.org",
+    "service": "http://kerf-server:8000",
+    "env": {},
+    "secrets": [],
+    "withoutSecrets": {}
+  },
+  "preview": {
+    "server": "coding",
+    "dir": "/srv/preview/kerf-sabre",
+    "command": "bash scripts/preview.sh",
+    "timeoutMinutes": 15,
+    "hostname": "kerf-preview.mr-salih.org",
+    "service": "http://kerf-preview:8000",
+    "env": {
+      "KERF_AUTH_MODE": "both",
+      "KERF_DINO_SIGNIN": "false",
+      "KERF_PUBLIC_URL": "https://kerf-preview.mr-salih.org"
+    },
+    "secrets": ["KERF_SABRE_OIDC_SECRET"],
+    "withoutSecrets": { "KERF_UMS": "false" }
+  },
+  "keycloak": {
+    "client": "kerf-sabre",
+    "redirectUris": [
+      "https://kerf.mr-salih.org/api/v1/auth/ums/callback",
+      "https://kerf-preview.mr-salih.org/api/v1/auth/ums/callback"
+    ],
+    "postLogoutRedirectUris": [
+      "https://kerf.mr-salih.org/*",
+      "https://kerf-preview.mr-salih.org/*"
+    ],
+    "webOrigins": [
+      "https://kerf.mr-salih.org",
+      "https://kerf-preview.mr-salih.org"
+    ]
+  }
+}

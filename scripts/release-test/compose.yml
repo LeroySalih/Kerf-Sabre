@@ -1,0 +1,19 @@
+# The release test's own stack (scripts/release-test.sh), laid over ../../server/deploy/docker-compose.cloudflare.yml:
+# own project, container name, image tag, empty data volume and a port on 127.0.0.1 only, so it can run beside
+# the live stack. Made-up settings, no secrets and no sign-in service: nobody can sign in to it.
+name: kerf-sabre-release-test
+services:
+  kerf:
+    image: kerf-sabre:release-test
+    container_name: kerf-sabre-release-test
+    restart: "no"
+    environment:
+      KERF_AUTH_MODE: pins
+      KERF_UMS: "false"
+      KERF_DINO_SIGNIN: "false"
+    ports:
+      - "127.0.0.1:${RELEASE_TEST_PORT:-18090}:8000"
+    networks: !override
+      default:
+
+networks: !reset {}

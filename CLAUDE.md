@@ -25,9 +25,37 @@ Product decisions (`docs/PRODUCT.md`): **hosted only** (one multi-school Kerf Se
 - Production Cutter work is gated on spike results from all four station PCs. Editor and Server work is not.
 - Station PCs: no installers, no Claude Code. Deploy as portable folders (embeddable Python + bundled deps + `.bat`). Everything must be debuggable from logs.
 
-## Git workflow
-- **Always commit to `main` and push `main`** (owner's standing instruction). No feature branches and no pull requests unless explicitly asked. Commit small; pull/rebase before pushing; run the component tests first.
-
 ## Tests
-- Python: `pytest` from the component folder (`spike/`, `shared/`, later `server/`, `cutter/`).
-- Editor: set when the editor is scaffolded.
+- Python: `pytest` from the component folder (`server/`, `cutter/`, `shared/`, `spike/`).
+- Editor: `npm test` and `npm run build` in `editor/`.
+- `scripts/release-test.sh`: everything a release must pass (Server, Cutter, shared and Editor tests, the Editor
+  build, then the Docker image on an empty database with a smoke test).
+- `scripts/preview.sh`: the preview on coding; `scripts/deploy.sh` (or `./deploy.sh`): the live deploy on dino.ksa
+  (back up, pull, build, check; a failed check goes back to the previous image and the database from before).
+- `deploy/dino-app.json`: how the dashboard's Add repo sets up the preview and live copies.
+
+## How work moves in this repo (Leroy's rules)
+
+This replaces the old "always commit to main" rule (Leroy, 2026-12-14: Kerf is on the release flow).
+
+1. **You work on your own branch** `claude/<topic>` (a cloud thread's own `claude/...` branch counts), started from an up-to-date `origin/main`.
+2. **Every push to a `claude/*` branch shows on the preview, kerf-preview.mr-salih.org, within a few minutes** (the most recently pushed `claude/*` branch; `scripts/preview.sh`, with its own empty data, never the live data). Commit and push often, and after each push tell Leroy it is on the preview, with the branch name and short commit id.
+3. **Leroy releases.** When he is happy with the preview he runs the **Release** workflow (Actions tab) with your branch: he approves first, then it merges the branch into main, runs `scripts/release-test.sh`, and if that passes moves `prod`, which goes live on kerf.mr-salih.org (the laser stations connect to it, so a broken release stops cutting in lessons). You never push `main` or `prod`, merge into them, or rebase or force-push anything shared.
+
+- Add or update tests with every change: a fix gets a test that failed before it.
+- Work is not finished until it is committed and pushed. Never end a turn with uncommitted changes; if you can't finish, push what you have and say so.
+- If your branch falls behind main, merge `origin/main` into it (no rebase) and push, so the preview and the release test what will really ship.
+- **The preview is shared, so don't wipe out another thread's work.** Before you push, merge `origin/main` and any unreleased `claude/*` branch whose work is on the preview now and that your work builds on or sits beside. If your push will still replace another thread's unreleased work on the preview, tell Leroy before you push.
+- Keep `scripts/release-test.sh` passing: run it (or at least the component tests) before you tell Leroy something is ready, and say which you ran.
+- The live data is in the Docker volume `deploy_kerf-data` (compose project `deploy`): never `docker compose down -v`, `--remove-orphans` or a volume prune on the live server, and don't rename the project or the volume.
+- Never commit secrets: `.env` files, keys, tokens, passwords. No real pupils' names or data in tests or fixtures.
+
+## Branches and commits
+
+- Branch name `claude/<topic>`: 2 to 5 lowercase hyphenated words saying what the change is for (`claude/fix-safari-export`). A cloud thread uses the `claude/...` branch it was given. One branch per piece of work, because Leroy releases a whole branch.
+- Commit messages: one plain summary line saying what changes for users (about 70 characters, no full stop), a blank line, then why and which tests you ran.
+- After each push, tell Leroy: "On the preview: `<branch>` at `<short sha>`", what changed and which tests ran. He can give that sha to the Release workflow, so tell him the new one if you push again after saying it is ready.
+- No pull requests into `main` or `prod`: the Release workflow merges your branch itself.
+- If a push is refused (rulesets, hooks), stop and tell Leroy what was refused. Never get round it.
+
+The full guide, and the other documents for agents, are at https://dashboard.mr-salih.org/public/ (no sign-in needed).

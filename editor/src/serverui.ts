@@ -9,7 +9,7 @@ import { leftovers } from "./sharedcomputer";
 import type { Dimension } from "./dimensions";
 import type { DocObject } from "./doc";
 import { ANCHORS, buildJob, fromJobDimension, fromJobObjects, type Anchor, type LoadedShape, type Origin } from "./job";
-import { DEFAULT_ORIGIN, blankMeta, designName, fileKey, type ClosedFile, type FileMeta, type FileRef } from "./workspace";
+import { DEFAULT_ORIGIN, blankMeta, designName, fileKey, sameFileName, type ClosedFile, type FileMeta, type FileRef } from "./workspace";
 import { setPresets } from "./presets";
 import { showAgreementBanner } from "./agreement";
 import { cleanLinkFromAddress, endEmailSignIn, fetchUmsStart, readLinkToken, restoreEmailSignIn } from "./emailsignin";
@@ -372,11 +372,13 @@ export function initServerUi(ctx: ServerUiContext): ServerUiHandle {
       if (!ok) return;
       acceptOpen = true;
     }
-    // a new send replaces the pupil's earlier file that is still waiting, and goes to the back of the queue
+    // a new send replaces the pupil's earlier waiting file with the same name (the same tab), and goes to the back of the queue;
+    // files with other names (other tabs) stay waiting, so several tabs can be sent at once
+    const name = ctx.fileName();
     let waiting: JobSummary[] = [];
-    try { waiting = (await listJobs(session!)).filter((j) => ["submitted", "approved"].includes(j.status)); } catch { /* the warning is only a courtesy */ }
+    if (name) try { waiting = (await listJobs(session!)).filter((j) => ["submitted", "approved"].includes(j.status) && sameFileName(j.name, name)); } catch { /* the warning is only a courtesy */ }
     const replaceNote = waiting.length
-      ? ` You already have ${waiting.length === 1 ? "a file" : `${waiting.length} files`} waiting${waiting.some((j) => j.ticket != null) ? ` (ticket ${waiting.map((j) => j.ticket).filter((t) => t != null).join(", ")})` : ""}: sending this replaces ${waiting.length === 1 ? "it" : "them"}, and you go to the back of the queue.`
+      ? ` You already have ${waiting.length === 1 ? "a file" : `${waiting.length} files`} called "${name}" waiting${waiting.some((j) => j.ticket != null) ? ` (ticket ${waiting.map((j) => j.ticket).filter((t) => t != null).join(", ")})` : ""}: sending this replaces ${waiting.length === 1 ? "it" : "them"}, and you go to the back of the queue. Your files with other names stay in the queue.`
       : "";
     const v = await openDialog("Send for cutting", [
       { key: "place", label: "Place it", type: "select", value: cur.origin.mode === "absolute" ? "bed" : "head", options: [{ value: "head", label: "Where the laser head is at the station" }, { value: "bed", label: "Exactly where it is on this bed" }],

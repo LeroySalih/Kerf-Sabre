@@ -26,7 +26,7 @@ It tells you the file number, what happens next (for example *Waiting for a teac
 
 ## Sending again
 
-If you send a new version while your last one is still waiting, the new one **replaces** it and goes to the **back of the queue**. Kerf warns you before you send.
+You can send **several tabs** at once: each one waits in the queue as its own file. If you send a tab again while its last send is still waiting, the new one **replaces** the waiting file **with the same name** and goes to the **back of the queue**. Your files with other names are not touched, and an Untitled tab never replaces anything. Kerf warns you before you send.
 
 ## If it is not sent
 

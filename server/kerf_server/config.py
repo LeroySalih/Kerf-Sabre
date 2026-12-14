@@ -33,7 +33,8 @@ class Settings:
     editor_dist: Path | None = None
     #: The portable Cutter zip made by cutter/build_cutter.py. None: use cutter/build/kerf-cutter.zip next to the repo's shared/ folder if it exists.
     cutter_zip: Path | None = None
-    #: A pupil's new send replaces their earlier files that are still waiting (they go to the back of the queue). Turn off to let a pupil have several waiting at once.
+    #: A pupil's new send replaces their earlier files with the same name (tab name) that are still waiting (they go to the back of the queue).
+    #: Files with different names (several tabs) all stay waiting. Turn off to never replace anything.
     replace_old_sends: bool = True
     #: The school that DINO (planner-004) sign-ins belong to on this server; that school's admins can switch DINO off.
     sso_school: str = "main"

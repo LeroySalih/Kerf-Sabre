@@ -38,6 +38,13 @@ export const fileKey = (s: Pick<DocState, "materialId" | "dimensions"> & { objec
 export const isDirty = (state: DocState, savedKey: string): boolean => state.objects.length > 0 && fileKey(state) !== savedKey;
 
 /** A short, readable tab name for a file that has no name of its own: "Design 16 Oct 14:02" (never the long job id). */
+/** Do two files have the same name (the tab's name)? The server uses the same rule to decide which waiting send a new send replaces:
+ *  capitals and extra spaces do not make a different name, and a file with no name matches nothing. */
+export function sameFileName(a: string | null | undefined, b: string | null | undefined): boolean {
+  const norm = (v: string | null | undefined) => (v ?? "").trim().split(/\s+/).join(" ").toLowerCase();
+  return norm(a) !== "" && norm(a) === norm(b);
+}
+
 export function designName(when: string | Date, copy = false): string {
   const d = typeof when === "string" ? new Date(when) : when;
   if (Number.isNaN(d.getTime())) return copy ? "Copy of design" : "Design";

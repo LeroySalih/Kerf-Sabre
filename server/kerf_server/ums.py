@@ -239,6 +239,11 @@ class Ums:
             q.update(pupil_login="pin", prompt="login")
         return f"{self.cfg.oidc_issuer}/protocol/openid-connect/auth?{urllib.parse.urlencode(q)}"
 
+    def end_session_url(self, after: str) -> str:
+        """Keycloak's sign-out page for this browser; it comes back to `after` (registered as a post-logout redirect URI)."""
+        q = {"client_id": self.cfg.oidc_client_id, "post_logout_redirect_uri": after}
+        return f"{self.cfg.oidc_issuer}/protocol/openid-connect/logout?{urllib.parse.urlencode(q)}"
+
     def _token(self, form: dict[str, str]) -> dict[str, Any]:
         form = {**form, "client_id": self.cfg.oidc_client_id, "client_secret": self.cfg.oidc_secret}
         status, doc = self.http("POST", f"{self.cfg.oidc_issuer}/protocol/openid-connect/token",

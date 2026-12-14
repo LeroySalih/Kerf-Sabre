@@ -49,7 +49,7 @@ Kerf Server ──303 /sign-in?ums=<ticket>&app=…──> Browser ──POST /a
 | `KERF_UMS_AUDIENCE` | `kerf-sabre` | The app code in UMS's `UMS_APPS`. |
 
 Keycloak client: valid redirect URI exactly `https://kerf.mr-salih.org/api/v1/auth/ums/callback`; post-logout redirect URI
-`https://kerf.mr-salih.org/*` can stay (Kerf ends sessions server-side and does not use a browser logout redirect).
+`https://kerf.mr-salih.org/*` is needed: Kerf ends sessions server-side on sign-out, but the **Sign out** button on the "Sign-in did not work" page sends the browser to Keycloak's sign-out page (`/api/v1/auth/ums/sign-out`), which comes back to `/sign-in`. The preview (kerf-preview.mr-salih.org) uses the same client with its own three addresses.
 
 ## Existing users: `kerf-admin ums-migrate`
 

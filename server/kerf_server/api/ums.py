@@ -36,10 +36,17 @@ button:hover,button:focus-visible{{border-color:#2563eb;outline:2px solid #2563e
     return HTMLResponse(doc, status_code=status, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
 
 
+def _app(app: str) -> str:
+    return app if app in ("editor", "admin") else "editor"
+
+
 def _problem(p: su.SignInProblem) -> HTMLResponse:
-    back = "/sign-in?" + urlencode({"app": p.app})
+    back = "/sign-in?" + urlencode({"app": _app(p.app)})
     resp = _page("Sign-in did not work", f"<h1>Sign-in did not work</h1><p>{html.escape(p.message)}</p>"
-                                          f'<p><a href="{html.escape(back)}">Back to sign in</a></p>', 400)
+                                          f'<p><a href="{html.escape(back)}">Back to sign in</a></p>'
+                                          "<p>Signed in with the wrong account? Sign out of the school account, then sign in again.</p>"
+                                          f'<form method="get" action="{COOKIE_PATH}/sign-out"><input type="hidden" name="app" value="{html.escape(_app(p.app))}">'
+                                          f'<button type="submit" data-sign-out>Sign out</button></form>', 400)
     resp.delete_cookie(COOKIE, path=COOKIE_PATH)
     return resp
 
@@ -66,6 +73,16 @@ def start(request: Request, app: str = "editor", pupil: str = ""):
     cfg = request.app.state.settings
     resp.set_cookie(COOKIE, login_id, max_age=su.LOGIN_MINUTES * 60, path=COOKIE_PATH, httponly=True, samesite="lax",
                     secure=cfg.public_url.startswith("https://"))
+    return resp
+
+
+@router.get("/auth/ums/sign-out")
+def sign_out(request: Request, app: str = "editor"):
+    """Sign out of the school account in this browser (Keycloak's own sign-out page), then back to Kerf's sign-in page. For
+    someone whose sign-in did not work, e.g. because the browser was still signed in to another account."""
+    ums = _ums(request)
+    resp = RedirectResponse(ums.end_session_url(f"{request.app.state.settings.public_url}/sign-in?" + urlencode({"app": _app(app)})), status_code=303)
+    resp.delete_cookie(COOKIE, path=COOKIE_PATH)
     return resp
 
 

@@ -10,7 +10,7 @@ The example school is **Westfield High** (school ID `westfield-high`). The teach
   - `RESEND_API`: the Resend key. Without it, emails are not sent. The server keeps them in memory instead, which is for development only.
   - `KERF_PUBLIC_URL=https://kerf.mr-salih.org`. Every link in an email is built from this address. Without it, registering, inviting someone or asking for a new password fails with `503 email_not_set_up` ("Email sign-in is not set up on this server yet (KERF_PUBLIC_URL is missing).").
   - Optional: `KERF_ADMIN_EMAIL=<your address>` to get one line ("A new free school registered on Kerf: Westfield High (westfield-high).") whenever a school registers. `KERF_REGISTRATION=false` closes registration (the page then says "Registration is closed").
-- Run `./deploy.sh` on the server to put the latest `main` live. It backs up first, then pulls and rebuilds.
+- Releases go live through the Release workflow (GitHub Actions), and the dashboard then runs `scripts/deploy.sh` on the server: it backs up first, then pulls `prod`, rebuilds, checks, and goes back to the previous version if the new one fails.
 - To use the Platform pages in a browser, go to `https://kerf.mr-salih.org/sign-in`, choose **I'm staff** and press **Sign in with DINO**, using a DINO account whose ID is listed in `KERF_SITE_ADMINS`. A stored platform token also counts as a site admin, but only through the API (for example with `curl`). The Admin site no longer has a box to paste a token into.
 
 ## The steps

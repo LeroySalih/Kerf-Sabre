@@ -491,3 +491,49 @@ class TestTeacherToolsThroughUms:
         for path in ("/api/v1/classes", f"/api/v1/classes/{code}/join-requests/{PUPIL2}/approve", f"/api/v1/pupils/{PUPIL}/reset-password"):
             r = c.post(path, json={"label": "x"}, headers=h)
             assert r.status_code == 403 and r.json()["code"] == "school_agreement_required", path
+
+
+class TestNamesOnTheQueue:
+    """Staff see pupils' names on the queue and file lists: read live from UMS class rosters, never stored in Kerf."""
+
+    def _queued(self, c, school: str, pupil: str, ticket: int) -> str:
+        from kerf_server.models import Job
+
+        with c.app_ref.state.db.session() as s:
+            j = Job(id=f"job-{ticket}", pupil_id=pupil, school_id=school, status="approved", preset_id="mdf-3mm", preset_version=1,
+                    origin={"mode": "absolute"}, objects=[], ticket=ticket, rank=float(ticket))
+            s.add(j)
+        return j.id
+
+    def test_the_teacher_sees_their_pupils_names(self, c, idp):
+        h = as_(c, idp, TEACHER, TEACHER_CAPS)
+        school = c.get("/api/v1/auth/me", headers=h).json()["school"]
+        as_(c, idp, PUPIL, PUPIL_CAPS)  # the pupil's own sign-in says which UMS classes they are in
+        self._queued(c, school, PUPIL, 1)
+        self._queued(c, school, "someone-else", 2)
+        r = c.get("/api/v1/queue", headers=h)
+        assert r.status_code == 200, r.text
+        by = {e["pupilId"]: e.get("pupilName") for e in r.json()}
+        assert by == {PUPIL: "Zoe Adams", "someone-else": None}  # a pupil UMS does not show this teacher keeps their ID
+        files = c.get("/api/v1/jobs?status=approved", headers=h).json()
+        assert {j["pupilId"]: j.get("pupilName") for j in files} == by
+        with c.app_ref.state.db.session() as s:
+            from kerf_server.models import Person
+
+            assert s.scalars(select(Person)).all() == []  # nothing stored
+
+    def test_a_pupil_who_has_not_signed_in_is_named_from_the_teachers_own_classes(self, c, idp):
+        h = as_(c, idp, TEACHER, TEACHER_CAPS)
+        school = c.get("/api/v1/auth/me", headers=h).json()["school"]
+        self._queued(c, school, PUPIL, 1)
+        assert [e.get("pupilName") for e in c.get("/api/v1/queue", headers=h).json()] == ["Zoe Adams"]
+
+    def test_pupils_never_see_names(self, c, idp):
+        h = as_(c, idp, TEACHER, TEACHER_CAPS)
+        school = c.get("/api/v1/auth/me", headers=h).json()["school"]
+        hp = as_(c, idp, PUPIL, PUPIL_CAPS)
+        self._queued(c, school, PUPIL, 1)
+        self._queued(c, school, PUPIL2, 2)
+        r = c.get("/api/v1/queue", headers=hp)
+        if r.status_code == 200:
+            assert all("pupilName" not in e for e in r.json())

@@ -334,6 +334,41 @@ def pupils(s: Session, rosters: Rosters | None, who: Principal, c: SchoolClass) 
     return out
 
 
+MAX_NAME_CLASSES = 20  # UMS class rosters read for one list of names (each is cached for a minute per sign-in)
+
+
+def live_names(s: Session, rosters: Rosters | None, who: Principal, pupil_ids) -> dict[str, str]:
+    """Pupils' names for a staff list (the queue, files), read live from UMS class rosters: names stay in UMS and are never stored
+    here (docs/AUTH-UMS.md). The classes asked are those in each pupil's own UMS sign-in, then the caller's own classes. Only
+    staff signed in with UMS get names; a class UMS will not show them is skipped. Never fails: what it cannot name shows the ID."""
+    want = {p for p in pupil_ids if p}
+    if not want or rosters is None or not who.staff() or not who.session:
+        return {}
+    order: list[str] = []
+    for pid in sorted(want):
+        for cid in pupil_class_ids(s, pid):
+            if cid not in order:
+                order.append(cid)
+    try:
+        for c in rosters.my_classes(who):
+            if c.get("id") and c["id"] not in order:
+                order.append(c["id"])
+    except Exception:  # noqa: BLE001 - names are a courtesy; the list still works without them
+        pass
+    out: dict[str, str] = {}
+    for cid in order[:MAX_NAME_CLASSES]:
+        if want <= out.keys():
+            break
+        try:
+            doc = rosters.members(who, cid)
+        except Exception:  # noqa: BLE001 - not this caller's class, or UMS is down: skip it
+            continue
+        for m in doc.get("members", []):
+            if m.get("person_id") in want and m.get("name") and m["person_id"] not in out:
+                out[m["person_id"]] = m["name"]
+    return out
+
+
 def join_info(rosters: Rosters | None, who: Principal) -> dict[str, dict[str, Any]]:
     """UMS class id -> {join_code, join_link} for the caller's own classes (empty if not signed in with UMS or UMS can't say)."""
     if rosters is None or not who.session:

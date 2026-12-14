@@ -87,6 +87,11 @@ def with_dashes(start: Point, segs: list[tuple[Seg, bool]], dash: float) -> list
     return out
 
 
+def op_text(o: Operation) -> str:
+    """'100% 15 mm/s x1 air on': the settings a path is really cut with, for the G-code's comments (so a cut can be checked from its file)."""
+    return f"{_n(o.power_pct)}% {_n(o.speed_mm_s)} mm/s x{o.passes} air {'on' if o.air else 'off'}" + (f" dash {_n(o.dash_mm)} mm" if o.dash_mm > 0 else "")
+
+
 class Emitter:
     def __init__(self, s30: float, air_command: str | None, preset: ResolvedPreset):
         self.s30 = s30
@@ -164,6 +169,8 @@ class Emitter:
         power = p.power_pct if p.power_pct is not None else op.power_pct
         dash = p.dash_mm if p.dash_mm is not None else op.dash_mm
         eff = Operation(power, speed, p.passes or op.passes, op.air, dash)
+        if eff != op:  # a per-shape setting (a material test cell): say what this shape gets, as the header only gives the layer's
+            self.lines.append(f"; shape {p.object_id}: {p.layer} {op_text(eff)}")
         self.air_assist(eff.air)
         for _ in range(eff.passes):
             self.travel(p.start)

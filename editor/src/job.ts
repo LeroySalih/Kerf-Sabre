@@ -34,7 +34,7 @@ export interface JobObject {
   segments: JobSegment[];
   matrix: Matrix;
   tabs?: { atLengthMm: number; widthMm: number }[];
-  settings?: { powerPct?: number; speedMmPerS?: number };
+  settings?: { powerPct?: number; speedMmPerS?: number; passes?: number };
 }
 
 export interface JobDoc {
@@ -89,7 +89,7 @@ export function toJobObject(o: DocObject): JobObject | null {
     const total = pathLength(transformPath(p, o.matrix));
     out.tabs = o.tabs.at.map((f) => ({ atLengthMm: ((f % 1) + 1) % 1 * total, widthMm: o.tabs!.widthMm }));
   }
-  if (o.settings) out.settings = { powerPct: o.settings.powerPct, speedMmPerS: o.settings.speedMmPerS };
+  if (o.settings) out.settings = { powerPct: o.settings.powerPct, speedMmPerS: o.settings.speedMmPerS, ...(o.settings.passes !== undefined ? { passes: o.settings.passes } : {}) };
   return out;
 }
 
@@ -131,7 +131,7 @@ export function fromJobObjects(objects: JobObject[]): LoadedShape[] {
       const total = pathLength(transformPath(path, matrix));
       if (total > 0) shape.tabs = { widthMm: o.tabs[0]!.widthMm, at: o.tabs.map((t) => t.atLengthMm / total) };
     }
-    if (o.settings && o.settings.powerPct !== undefined && o.settings.speedMmPerS !== undefined) shape.settings = { powerPct: o.settings.powerPct, speedMmPerS: o.settings.speedMmPerS };
+    if (o.settings && o.settings.powerPct !== undefined && o.settings.speedMmPerS !== undefined) shape.settings = { powerPct: o.settings.powerPct, speedMmPerS: o.settings.speedMmPerS, ...(o.settings.passes !== undefined ? { passes: o.settings.passes } : {}) };
     return shape;
   });
 }

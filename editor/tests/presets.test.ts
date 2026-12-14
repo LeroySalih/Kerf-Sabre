@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import Ajv2020 from "ajv/dist/2020";
 import { describe, expect, it } from "vitest";
-import { DEFAULT_MATERIAL_ID, PLACEHOLDER_PRESETS, findPreset, formatOperation, presetLabel, resolvePreset } from "../src/presets";
+import { DEFAULT_MATERIAL_ID, PLACEHOLDER_PRESETS, findPreset, formatOperation, laserSettingsText, lasersWithOwnSettings, presetLabel, resolvePreset } from "../src/presets";
 
 const schema = JSON.parse(readFileSync(new URL("../../shared/preset.schema.json", import.meta.url), "utf8"));
 const validate = new Ajv2020({ strict: false }).compile(schema);
@@ -53,5 +53,17 @@ describe("formatting", () => {
     expect(presetLabel(findPreset("ply-3mm")!)).toBe("Plywood 3 mm");
     expect(formatOperation({ powerPct: 100, speedMmPerS: 3, passes: 2, airAssist: true })).toBe("100% power, 3 mm/s, 2 passes, air on");
     expect(formatOperation({ powerPct: 20, speedMmPerS: 20, passes: 1, airAssist: false })).toBe("20% power, 20 mm/s, 1 pass, air off");
+  });
+});
+
+describe("lasers with their own settings", () => {
+  const base = PLACEHOLDER_PRESETS[0]!;
+  it("names a laser whose settings differ and says what it cuts with", () => {
+    const p = { ...base, cut: { ...base.cut, speedMmPerS: 15 }, laserOverrides: { "station-2": { cut: { speedMmPerS: 25 } }, "station-1": { cut: { speedMmPerS: 15 } } } };
+    expect(lasersWithOwnSettings(p)).toEqual(["station-2"]); // station-1's "own" value is the usual one
+    expect(laserSettingsText(p, "station-2")).toMatch(/^Cut 100% power, 25 mm\/s/);
+  });
+  it("is empty without overrides", () => {
+    expect(lasersWithOwnSettings({ ...base, laserOverrides: {} })).toEqual([]);
   });
 });

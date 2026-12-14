@@ -66,8 +66,27 @@ class TestRun:
             job = wait_for(lambda: (j := client.get(f"{API}/jobs/{jid}", headers=auth(tokens["pupil"])).json())["status"] == "done" and j)
             assert job["station"] == "station-1"
         kinds = [e["kind"] for e in client.get(f"{API}/jobs/{jid}/events", headers=auth(tokens["teacher"])).json()]
-        assert kinds == ["created", "submitted", "approved", "framed", "assigned", "started", "done"]
+        assert kinds == ["created", "submitted", "approved", "framed", "assigned", "started", "done"]  # the material was not edited, so no preset_updated
         assert st(client, tokens)["currentJobId"] is None
+
+    def test_a_material_edited_after_sending_is_cut_with_the_new_settings(self, client, tokens):
+        jid = approved_job(client, tokens)
+        h = auth(tokens["teacher"])
+        mat = client.get(f"{API}/presets/ply-3mm", headers=h).json()
+        mat["cut"].update(powerPct=100, speedMmPerS=15, passes=1)
+        mat["laserOverrides"] = {}
+        new_version = client.put(f"{API}/presets/ply-3mm", json=mat, headers=h).json()["version"]
+        sh = auth(tokens["station"])
+        with FakeCutter(client, tokens["station"]) as cutter:
+            wait_for(lambda: st(client, tokens)["online"])
+            assert client.post(f"{API}/jobs/{jid}/frame", json={"station": "station-1"}, headers=sh).status_code == 202
+            assert client.post(f"{API}/jobs/{jid}/assign", json={"station": "station-1", "materialConfirmed": True}, headers=sh).status_code == 200
+            run = cutter.wait_for("run_job")
+            assert run["presetVersion"] == new_version
+            text = client.get(run["gcodeUrl"], headers=sh).text
+            assert "; cut 100% 15 mm/s x1 air on" in text.splitlines() and " F900" in text
+        kinds = [e["kind"] for e in client.get(f"{API}/jobs/{jid}/events", headers=h).json()]
+        assert "preset_updated" in kinds
 
     def test_must_frame_first(self, client, tokens):
         jid = approved_job(client, tokens)

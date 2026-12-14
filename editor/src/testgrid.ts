@@ -1,6 +1,8 @@
 // Material test generators. Pure: they return shapes in design space (mm, Y-up); the caller places them.
 //  - Material test grid: a power x speed matrix of squares with scored labels. Each cell carries its own
-//    power/speed so a run can burn the whole grid and the pupil picks the best cell.
+//    power/speed AND passes, so a cell is cut exactly as a shape on a material set to that cell's numbers would be.
+//    (Without its own passes a cell took the material's passes: on a material with 2 passes every cell was cut twice,
+//    and the speed that "cut through" in the grid did not cut through once it was put in the material.)
 //  - Kerf test: a coupon with slots of slightly different widths; the slot that grips a strip of the material
 //    shows the kerf (kerf = material thickness - drawn slot width).
 import type { LayerType, ShapeSettings } from "./doc";
@@ -42,6 +44,8 @@ export interface TestGridParams {
   labelMm: number;
   /** Cut: cells are cut-through squares. Score: scored squares (the surface-only variant). */
   mode: LayerType;
+  /** How many times each cell is cut (default 1). Put the same number in the material with the chosen power and speed. */
+  passes?: number;
 }
 
 export function validateTestGrid(p: TestGridParams): string | null {
@@ -49,6 +53,7 @@ export function validateTestGrid(p: TestGridParams): string | null {
   if (ints.some((n) => !Number.isInteger(n) || n < 1 || n > 12)) return "Use 1 to 12 steps for power and for speed.";
   if (p.powerMin < 0 || p.powerMax > 100 || p.powerMin > p.powerMax) return "Power must be between 0 and 100, with the minimum not above the maximum.";
   if (!(p.speedMin > 0) || p.speedMin > p.speedMax) return "Speed must be above 0, with the minimum not above the maximum.";
+  if (p.passes !== undefined && (!Number.isInteger(p.passes) || p.passes < 1 || p.passes > 10)) return "Use 1 to 10 passes.";
   if (!(p.cellMm >= 2) || !(p.gapMm >= 0) || !(p.labelMm >= 1.5)) return "Cells need to be at least 2 mm, and labels at least 1.5 mm.";
   return null;
 }
@@ -62,7 +67,7 @@ export function testGrid(p: TestGridParams): TestItem[] {
   const pitch = p.cellMm + p.gapMm;
   speeds.forEach((speed, r) =>
     powers.forEach((power, c) => {
-      out.push({ path: transformPath(rectangle(p.cellMm, p.cellMm), translation(c * pitch, r * pitch)), layer: p.mode, settings: { powerPct: power, speedMmPerS: speed } });
+      out.push({ path: transformPath(rectangle(p.cellMm, p.cellMm), translation(c * pitch, r * pitch)), layer: p.mode, settings: { powerPct: power, speedMmPerS: speed, passes: p.passes ?? 1 } });
     }),
   );
   const top = (speeds.length - 1) * pitch + p.cellMm;

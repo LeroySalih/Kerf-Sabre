@@ -363,3 +363,57 @@ def test_the_arc_fitter_ignores_repeated_points():
     circle = [(10 * math.cos(t / 10), 10 * math.sin(t / 10)) for t in range(0, 16)]  # a real arc still is one
     dup = [p for q in circle for p in (q, q)]
     assert any(s.kind == "a" for s in fit_arcs(dup))
+
+
+def _feed_moves(text):
+    """The G1/G2/G3 lines of a program with their modal F and S filled in: what the laser really does along each move."""
+    out, f, s = [], None, None
+    for line in text.splitlines():
+        if line.startswith(";"):
+            continue
+        words = dict((w[0], w[1:]) for w in line.split())
+        f, s = words.get("F", f), words.get("S", s)
+        if line.split()[0] in ("G1", "G2", "G3"):
+            out.append((words.get("X"), words.get("Y"), f, s))
+    return out
+
+
+def test_a_material_setting_reaches_the_gcode_in_mm_per_minute():
+    p = preset()
+    p["cut"].update(powerPct=100, speedMmPerS=15, passes=1, airAssist=True)
+    r = generate(job([rect_obj("a", 10, 10, 20, 20)]), p, MACHINE)
+    moves = _feed_moves(r.text)
+    assert len(moves) == 4  # one pass round the square
+    assert {(m[2], m[3]) for m in moves} == {("900", str(round(MACHINE["grbl"]["s30Max"])))}  # 15 mm/s = F900, 100% = S$30
+    assert "; cut 100% 15 mm/s x1 air on" in r.text.splitlines()
+
+
+def test_a_test_grid_cell_gets_exactly_what_a_plain_shape_gets_at_the_same_settings():
+    """The cell at 100% / 15 mm/s and a square on the Cut layer of a material set to 100% / 15 mm/s x1 burn the same."""
+    p = preset()
+    p["cut"].update(powerPct=100, speedMmPerS=15, passes=1)
+    plain = generate(job([rect_obj("a", 10, 10, 20, 20)]), p, MACHINE)
+    q = preset()
+    q["cut"].update(powerPct=60, speedMmPerS=40, passes=1)
+    cell = generate(job([rect_obj("a", 10, 10, 20, 20, settings={"powerPct": 100, "speedMmPerS": 15, "passes": 1})]), q, MACHINE)
+    assert _feed_moves(cell.text) == _feed_moves(plain.text)
+
+
+def test_a_cell_without_its_own_passes_is_cut_as_many_times_as_the_material_says():
+    """Why the Editor now gives each test cell passes 1: without it, a material with 2 passes cuts every cell twice."""
+    p = preset()
+    p["cut"]["passes"] = 2
+    r = generate(job([rect_obj("a", 10, 10, 20, 20, settings={"powerPct": 100, "speedMmPerS": 15})]), p, MACHINE)
+    assert len(_feed_moves(r.text)) == 8
+    one = generate(job([rect_obj("a", 10, 10, 20, 20, settings={"powerPct": 100, "speedMmPerS": 15, "passes": 1})]), p, MACHINE)
+    assert len(_feed_moves(one.text)) == 4
+    assert "; shape a: cut 100% 15 mm/s x1 air on" in one.text.splitlines()
+
+
+def test_the_lasers_own_settings_win_and_the_gcode_says_so():
+    p = preset()
+    p["cut"].update(powerPct=100, speedMmPerS=15, passes=1)
+    p["laserOverrides"] = {MACHINE["id"]: {"cut": {"speedMmPerS": 25}}}
+    r = generate(job([rect_obj("a", 10, 10, 20, 20)]), p, MACHINE)
+    assert {m[2] for m in _feed_moves(r.text)} == {"1500"}
+    assert any(l.startswith("; cut 100% 25 mm/s") for l in r.text.splitlines())

@@ -44,7 +44,7 @@ describe("testGrid", () => {
   it("a single step uses the minimum", () => {
     const one = testGrid({ ...base, powerSteps: 1, speedSteps: 1 }).filter((i) => i.settings);
     expect(one.length).toBe(1);
-    expect(one[0]!.settings).toEqual({ powerPct: 20, speedMmPerS: 2 });
+    expect(one[0]!.settings).toEqual({ powerPct: 20, speedMmPerS: 2, passes: 1 });
   });
 });
 
@@ -108,5 +108,21 @@ describe("kerfTest", () => {
     expect(validateKerfTest({ ...kp, count: 1 })).toMatch(/slots/);
     expect(validateKerfTest({ ...kp, stepMm: 0 })).toMatch(/step/);
     expect(validateKerfTest({ ...kp, thicknessMm: -1 })).toMatch(/Thickness/);
+  });
+});
+
+describe("testGrid passes", () => {
+  it("every cell is cut once unless asked otherwise, so a material with 2 passes does not double every cell", () => {
+    expect(testGrid(base).filter((i) => i.settings).every((c) => c.settings!.passes === 1)).toBe(true);
+    expect(testGrid({ ...base, passes: 3 }).filter((i) => i.settings).every((c) => c.settings!.passes === 3)).toBe(true);
+    expect(validateTestGrid({ ...base, passes: 0 })).toMatch(/passes/);
+    expect(validateTestGrid({ ...base, passes: 2 })).toBeNull();
+  });
+  it("the labels are not cells: they follow the Score layer's settings", () => {
+    expect(testGrid(base).filter((i) => !i.settings).every((l) => l.layer === "score")).toBe(true);
+  });
+  it("each cell is drawn once: no two cells share an outline", () => {
+    const boxes = testGrid(base).filter((i) => i.settings).map((c) => JSON.stringify(boundsOf(c.path)));
+    expect(new Set(boxes).size).toBe(boxes.length);
   });
 });

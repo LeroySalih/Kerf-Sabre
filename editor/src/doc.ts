@@ -29,6 +29,8 @@ export interface DocObject {
 export interface ShapeSettings {
   powerPct: number;
   speedMmPerS: number;
+  /** How many times the shape is cut. Left out, the material's passes apply (a material test cell always sets it: see testgrid.ts). */
+  passes?: number;
 }
 
 /** What a copy carries: the shapes with their groups, layers and (live) text specs. Ids are renumbered on paste. */

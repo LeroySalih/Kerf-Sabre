@@ -89,12 +89,24 @@ def check_turn(s: Session, cfg: Settings, j: Job, station_id: str) -> None:
     raise ApiError(409, "not_your_turn", f"Ticket {first.ticket} is next on {station_id}. {where} (ticket {j.ticket}). Wait for your turn, or ask a teacher.")
 
 
-def entries(s: Session, who, cfg: Settings, station_id: str | None = None) -> list[dict[str, Any]]:
+def staff_names(s: Session, who, rosters, pupil_ids) -> dict[str, str]:
+    """Names staff see on lists: from UMS class rosters (live, never stored) and, for pupils from before UMS, the names Kerf kept."""
+    if not who.staff():
+        return {}
+    ids = [p for p in pupil_ids if p]
+    named = people.names(s, who.school, ids)
+    from .services_umsclasses import live_names
+
+    named.update(live_names(s, rosters, who, [p for p in ids if p not in named]))
+    return named
+
+
+def entries(s: Session, who, cfg: Settings, station_id: str | None = None, rosters=None) -> list[dict[str, Any]]:
     """The queue as the API returns it: jobs on a laser first, then waiting jobs in order."""
     active = list(s.scalars(select(Job).where(Job.status.in_(ACTIVE), Job.school_id == who.school).order_by(Job.ticket)))
     wait = waiting(s, who.school)
     nxt = head(s, who.school, station_id, cfg) if station_id else None
-    named = people.names(s, who.school, (j.pupil_id for j in [*active, *wait])) if who.staff() else {}
+    named = staff_names(s, who, rosters, (j.pupil_id for j in [*active, *wait]))
     from .services_classes import groups_by_pupil
 
     groups = groups_by_pupil(s, who.school, (j.pupil_id for j in [*active, *wait])) if who.staff() else {}

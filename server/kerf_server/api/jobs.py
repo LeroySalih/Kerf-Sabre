@@ -3,13 +3,12 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Body, Depends, File, Form, Query, UploadFile
+from fastapi import APIRouter, Body, Depends, File, Form, Query, Request, UploadFile
 from fastapi.responses import PlainTextResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .. import services_jobs as sj
-from .. import services_people as people
 from .. import services_queue as queue
 from .. import services_presets as sp
 from ..config import Settings
@@ -18,6 +17,7 @@ from ..errors import ApiError
 from ..models import GcodeRow, Job, JobEvent
 from ..schemas import validate
 from ..security import Principal, require
+from ..services_umsclasses import rosters_of
 from .dxf import check_options, read_upload, run_cleanup
 
 router = APIRouter(tags=["jobs"])
@@ -30,6 +30,7 @@ def _receipt(s: Session, j: Job) -> dict[str, Any]:
 
 @router.get("/jobs")
 def list_jobs(
+    request: Request,
     status: str | None = Query(None),
     station: str | None = Query(None),
     mine: bool = Query(False),
@@ -45,7 +46,7 @@ def list_jobs(
     if station:
         q = q.where((Job.station == station) | Job.station.is_(None))
     jobs = list(s.scalars(q.limit(limit) if limit else q))
-    named = people.names(s, who.school, (j.pupil_id for j in jobs)) if who.staff() else {}
+    named = queue.staff_names(s, who, rosters_of(request), (j.pupil_id for j in jobs))
     from ..services_classes import groups_by_pupil
 
     groups = groups_by_pupil(s, who.school, (j.pupil_id for j in jobs)) if who.staff() else None
@@ -177,8 +178,8 @@ def defer_job(job_id: str, who: Principal = Depends(require("pupil", "station"))
 
 
 @router.get("/queue", dependencies=PAID)
-def get_queue(station: str | None = Query(None), who: Principal = Depends(require("pupil", "station")), s: Session = Depends(get_session), cfg: Settings = Depends(get_settings)):
-    return queue.entries(s, who, cfg, station)
+def get_queue(request: Request, station: str | None = Query(None), who: Principal = Depends(require("pupil", "station")), s: Session = Depends(get_session), cfg: Settings = Depends(get_settings)):
+    return queue.entries(s, who, cfg, station, rosters_of(request))
 
 
 @router.post("/queue/{job_id}/move", dependencies=PAID)

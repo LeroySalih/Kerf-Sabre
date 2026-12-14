@@ -20,7 +20,9 @@ docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD":/work -w /work pyt
   || echo "Could not build the Cutter download (offline?). The Admin site will offer the pretend Cutter."
 
 cd server/deploy
-docker compose -f docker-compose.cloudflare.yml up -d --build --remove-orphans
+# Never add --remove-orphans: the Cloudflare Tunnel runs from its own compose file in the same Docker project, so Docker counts it
+# as an "orphan" of this one and would remove it, taking the site offline.
+docker compose -f docker-compose.cloudflare.yml up -d --build
 cd ../..
 
 echo

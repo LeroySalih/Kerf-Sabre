@@ -251,12 +251,23 @@ def submit(s: Session, cfg: Settings, who, j: Job, accepted_open_paths: bool = F
     return j
 
 
+def same_file_name(a: str | None, b: str | None) -> bool:
+    """Do two files have the same name (the Editor tab's name)? Capitals and extra spaces do not make a different name.
+    A file with no name (an Untitled tab) matches nothing, so it never replaces, or is replaced by, another file."""
+    norm = lambda v: " ".join(v.split()).casefold() if v else ""  # noqa: E731
+    return bool(norm(a)) and norm(a) == norm(b)
+
+
 def replace_waiting(s: Session, who, new: Job) -> list[dict[str, Any]]:
-    """A new send replaces this pupil's earlier sends that are still waiting (submitted or approved). The new file goes to the back of the queue:
-    the pupil does not keep the old place. A file already on a laser (assigned, running) is never touched, and neither are drafts. Returns what was
-    replaced, for the receipt. Called only once the new file has passed validation, so a failed send never cancels anything."""
-    old_jobs = list(s.scalars(select(Job).where(Job.pupil_id == new.pupil_id, Job.school_id == new.school_id, Job.id != new.id,
-                                                Job.status.in_(("submitted", "approved")), Job.source != "calibration")))
+    """A new send replaces this pupil's earlier sends *with the same name* that are still waiting (submitted or approved), so a pupil can send
+    several tabs at once and re-sending one tab replaces only that tab's earlier send. The new file goes to the back of the queue: the pupil
+    does not keep the old place. A file already on a laser (assigned, running) is never touched, and neither are drafts or files with no name.
+    Returns what was replaced, for the receipt. Called only once the new file has passed validation, so a failed send never cancels anything."""
+    if not (new.name or "").strip():
+        return []  # an unnamed file replaces nothing
+    old_jobs = [j for j in s.scalars(select(Job).where(Job.pupil_id == new.pupil_id, Job.school_id == new.school_id, Job.id != new.id,
+                                                       Job.status.in_(("submitted", "approved")), Job.source != "calibration"))
+                if same_file_name(j.name, new.name)]
     replaced = []
     for old in old_jobs:
         replaced.append({"id": old.id, "ticket": old.ticket})

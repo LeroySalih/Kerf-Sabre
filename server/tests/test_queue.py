@@ -216,6 +216,7 @@ class TestANewSendReplacesTheOldOne:
         return create_app(Settings.from_env(data_dir=tmp_path / "data", replace_old_sends=True))
 
     def send(self, client, tokens, who="pupil", approve=True, **kw):
+        kw.setdefault("name", "Keyring")  # only a file with the same name (the same tab) is replaced
         jid = post(client, tokens, who=who, **kw).json()["id"]
         r = client.post(f"{API}/jobs/{jid}/submit", headers=auth(tokens[who]))
         assert r.status_code == 200, r.text
@@ -260,9 +261,27 @@ class TestANewSendReplacesTheOldOne:
             assert receipt.get("replaced") in (None, [])
             assert self.job(client, tokens, first)["status"] in ("assigned", "running")
 
+    def test_files_with_different_names_all_stay_waiting(self, client, tokens):
+        key, _ = self.send(client, tokens, name="Keyring")
+        box, receipt = self.send(client, tokens, name="Box lid")  # a second tab sent at the same time
+        assert receipt.get("replaced") in (None, [])
+        q = client.get(f"{API}/queue", headers=auth(tokens["teacher"])).json()
+        assert [e["jobId"] for e in q] == [key, box] and [e["name"] for e in q] == ["Keyring", "Box lid"]
+        again, receipt = self.send(client, tokens, name="  keyring ")  # the same tab again: capitals and spaces do not count
+        assert [r["id"] for r in receipt["replaced"]] == [key]
+        assert self.job(client, tokens, box)["status"] == "approved" and self.job(client, tokens, key)["status"] == "cancelled"
+        assert [e["jobId"] for e in client.get(f"{API}/queue", headers=auth(tokens["teacher"])).json()] == [box, again]
+
+    def test_files_with_no_name_never_replace_each_other(self, client, tokens):
+        first, _ = self.send(client, tokens, name=None)  # Untitled tabs are sent without a name
+        named, _ = self.send(client, tokens)
+        second, receipt = self.send(client, tokens, name=None)
+        assert receipt.get("replaced") in (None, [])
+        assert all(self.job(client, tokens, j)["status"] == "approved" for j in (first, named, second))
+
     def test_a_send_that_fails_validation_cancels_nothing(self, client, tokens):
         first, _ = self.send(client, tokens)
-        too_big = post(client, tokens, objects=[rect_obj("a", 20, 20, 900, 30)]).json()["id"]  # wider than any bed
+        too_big = post(client, tokens, objects=[rect_obj("a", 20, 20, 900, 30)], name="Keyring").json()["id"]  # wider than any bed
         assert client.post(f"{API}/jobs/{too_big}/submit", headers=auth(tokens["pupil"])).status_code >= 400
         assert self.job(client, tokens, first)["status"] == "approved"
 
@@ -278,7 +297,7 @@ class TestANewSendReplacesTheOldOne:
             tk = {"pupil": issue_token(app.state.db, "pupil", "P001"), "teacher": issue_token(app.state.db, "teacher", "T001")}
             ids = []
             for _ in range(2):
-                jid = c.post(f"{API}/jobs", json=job_doc(), headers=auth(tk["pupil"])).json()["id"]
+                jid = c.post(f"{API}/jobs", json=job_doc(name="Keyring"), headers=auth(tk["pupil"])).json()["id"]
                 r = c.post(f"{API}/jobs/{jid}/submit", headers=auth(tk["pupil"])).json()
                 assert r["status"] == "approved"
                 ids.append(jid)

@@ -32,8 +32,6 @@ async function open({ bed = [200, 140], signedIn = false, w = 1280, h = 800 } = 
   await page.goto(`${BASE}/editor/${signedIn ? "" : "?offline=1"}`);
   await page.waitForSelector("#canvas");
   await page.waitForTimeout(1200);
-  // The canvas can be sized before the page has settled (it then looks squashed until the window is resized): resize once.
-  await page.evaluate(() => window.dispatchEvent(new Event("resize"))); await page.waitForTimeout(200);
   // Find where bed millimetres are on the page: draw a rectangle between two known screen points (snap off), read its X, Y, W, H, undo it.
   const r = await page.locator("#canvas").boundingBox();
   const p1 = { x: r.x + r.width * 0.3, y: r.y + r.height * 0.7 }, p2 = { x: r.x + r.width * 0.6, y: r.y + r.height * 0.4 };

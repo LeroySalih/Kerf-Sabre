@@ -51,6 +51,8 @@ kerf-server                                            # http://localhost:8000  
 
 On a real URL use `deploy/` (Docker Compose + Caddy, automatic HTTPS) or `deploy/kerf-server.service` (systemd). Copy `deploy/.env.example` to `.env`, set `KERF_DOMAIN`, `docker compose up -d --build`, then create tokens inside the container: `docker compose exec kerf kerf-admin create-token ...`. Behind a Cloudflare Tunnel instead of Caddy, use `deploy/docker-compose.cloudflare.yml` (`docker compose -f docker-compose.cloudflare.yml up -d --build`; never `--remove-orphans`, which would remove the tunnel container started from its own compose file) and set the route's Service URL to `http://kerf-server:8000`.
 
+The hosted Kerf (kerf.mr-salih.org) is on the release flow: a pushed `claude/*` branch shows on kerf-preview.mr-salih.org, a Release moves `prod`, and the live server then runs `scripts/deploy.sh` (backup, pull, build, health check, and back to the previous version and database if the check fails). Its settings are in the repo's root `.env`; the data is in the Docker volume `deploy_kerf-data`.
+
 Everything is configured with `KERF_*` environment variables (see `deploy/.env.example` and `kerf_server/config.py`). Data (SQLite database, station logs, diagnostic bundles) lives in `KERF_DATA_DIR`; back that folder up.
 
 ## Try it without a laser

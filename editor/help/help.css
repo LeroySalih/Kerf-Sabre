@@ -1,0 +1,48 @@
+/* Kerf help pages (/docs/). Plain, readable, works without JavaScript. Colours follow the website (orange accent). */
+:root { --text: #18181b; --muted: #52525b; --bg: #ffffff; --alt: #f4f4f5; --border: #e4e4e7; --acc: #c2410c; --acc-bg: #fff7ed; --cut: #dc2626; --score: #2563eb; --ignore: #4b5563; }
+* { box-sizing: border-box; }
+html { font-size: 17px; }
+body { margin: 0; font-family: "Atkinson Hyperlegible", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--text); background: var(--bg); line-height: 1.6; }
+a { color: var(--acc); }
+.top { display: flex; align-items: center; gap: 16px; padding: 10px 24px; border-bottom: 1px solid var(--border); position: sticky; top: 0; background: var(--bg); z-index: 2; }
+.top .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 1.15rem; color: var(--text); text-decoration: none; }
+.top .brand img { width: 28px; height: 28px; }
+.top .spacer { flex: 1; }
+.top a:not(.brand) { font-weight: 700; }
+.wrap { display: grid; grid-template-columns: 270px minmax(0, 1fr); max-width: 1240px; margin: 0 auto; }
+.side { border-right: 1px solid var(--border); padding: 12px 16px 40px; position: sticky; top: 53px; align-self: start; max-height: calc(100vh - 53px); overflow-y: auto; font-size: 0.9rem; }
+.side h2 { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin: 18px 0 6px; }
+.side ul { list-style: none; margin: 0; padding: 0; }
+.side li.sec { margin: 10px 0 2px; font-weight: 700; color: var(--muted); font-size: 0.8rem; }
+.side a { display: flex; align-items: center; gap: 8px; padding: 3px 8px; border-radius: 6px; color: var(--text); text-decoration: none; }
+.side a:hover { background: var(--alt); }
+.side a[aria-current="page"] { background: var(--acc-bg); color: var(--acc); font-weight: 700; }
+.ico { width: 20px; height: 20px; flex: none; vertical-align: -4px; }
+main { padding: 24px 40px 60px; min-width: 0; max-width: 900px; }
+.hero { display: flex; align-items: center; gap: 18px; }
+.hero-ico { width: 64px; height: 64px; padding: 8px; border: 1px solid var(--border); border-radius: 12px; background: var(--alt); flex: none; }
+h1 { margin: 0; font-size: 2rem; line-height: 1.2; }
+.summary { margin: 4px 0 0; color: var(--muted); font-size: 1.1rem; }
+.facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 18px 0 0; padding: 12px 16px; background: var(--alt); border-radius: 10px; }
+.facts dt { font-weight: 700; }
+.facts dd { margin: 0; }
+.facts .btn { display: inline-flex; align-items: center; gap: 6px; margin-right: 14px; white-space: nowrap; }
+article h2 { margin-top: 2rem; font-size: 1.35rem; border-bottom: 1px solid var(--border); padding-bottom: 4px; }
+article h3 { margin-top: 1.5rem; font-size: 1.1rem; }
+article img { max-width: 100%; height: auto; border: 1px solid var(--border); border-radius: 8px; display: block; margin: 12px 0; }
+article img[src^="/docs/icons/"] { display: inline-block; width: 22px; height: 22px; margin: 0 2px; border: 1px solid var(--border); border-radius: 5px; padding: 1px; background: var(--alt); vertical-align: -5px; }
+article table { border-collapse: collapse; margin: 12px 0; width: 100%; font-size: 0.95rem; }
+article th, article td { border: 1px solid var(--border); padding: 6px 10px; text-align: left; vertical-align: top; }
+article th { background: var(--alt); }
+article code { background: var(--alt); padding: 1px 5px; border-radius: 4px; font-size: 0.9em; }
+article blockquote { margin: 16px 0; padding: 10px 16px; border-left: 4px solid var(--acc); background: var(--acc-bg); border-radius: 0 8px 8px 0; }
+article blockquote p { margin: 4px 0; }
+article li { margin: 4px 0; }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; }
+.pager { display: flex; justify-content: space-between; gap: 12px; margin-top: 40px; padding-top: 16px; border-top: 1px solid var(--border); font-weight: 700; }
+footer { margin-top: 24px; font-size: 0.85rem; color: var(--muted); }
+@media (max-width: 800px) {
+  .wrap { grid-template-columns: 1fr; }
+  .side { position: static; max-height: none; border-right: 0; border-bottom: 1px solid var(--border); }
+  main { padding: 20px; }
+}

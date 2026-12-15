@@ -190,6 +190,8 @@ a.btnlink:hover { background: #eef0f3; }
 .st-facts { margin: 0; padding-left: 18px; font-size: 15px; line-height: 1.6; }
 .st-warn { color: #b45309; }
 .st-say { font-size: 18px; font-weight: 600; margin: 14px 0 8px; }
+.st-time { font-size: 15px; }
+span.st-time { margin-left: 10px; color: #333; }
 .st-confirm { display: block; margin: 10px 0 14px; font-size: 16px; }
 .st-confirm input { width: 20px; height: 20px; vertical-align: -4px; }
 .st-actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
@@ -200,7 +202,12 @@ a.btnlink:hover { background: #eef0f3; }
 .st-card button:disabled, .st-card button.disabled { opacity: 0.45; cursor: not-allowed; }
 .st-bar { height: 22px; background: #e5e7eb; border-radius: 11px; overflow: hidden; margin: 8px 0; }
 .st-fill { height: 100%; background: #f97316; transition: width 0.5s; }
-.st-cam { margin-top: 14px; max-width: 100%; border-radius: 8px; border: 1px solid var(--line); }
+.st-cam { max-width: 100%; border-radius: 8px; border: 1px solid var(--line); }
+.st-watch { display: flex; gap: 18px; flex-wrap: wrap; align-items: flex-start; margin-top: 14px; }
+.st-watch figure { margin: 0; }
+.st-watch figure:last-child { flex: 1 1 320px; min-width: 0; }
+.st-watch figcaption { font-size: 13px; color: #6b7280; margin-top: 4px; }
+.st-design svg { display: block; max-width: 100%; height: auto; }
 .st-error { color: #b91c1c; font-weight: 600; }
 .st-ok { color: #166534; font-weight: 600; }
 .st-note { color: #1d4ed8; }

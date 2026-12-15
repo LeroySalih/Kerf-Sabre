@@ -2,7 +2,7 @@
 import { flatten, transformPath } from "./geometry";
 import type { JobObject } from "./job";
 import { fromJobObjects } from "./job";
-import type { Extent, QueueEntry, StationInfo } from "./server";
+import { describeDuration, type Extent, type QueueEntry, type StationInfo } from "./server";
 
 export interface StepState {
   /** What the pupil should do next, in a sentence. */
@@ -49,6 +49,15 @@ export function remainingText(p: StationInfo["progress"], fallbackEstimateS = 0)
   if (!p || !(est > 0) || typeof p.actualS !== "number") return "";
   const left = est - p.actualS;
   return left > 0 ? `about ${formatClock(left)} left` : "taking a little longer than estimated";
+}
+
+/**
+ * The estimated cutting time to show before a cut starts: the queue entry's estimate, else the job's own. Empty when neither has one, so
+ * the page never shows a made-up time.
+ */
+export function cutTimeEstimate(entryS: number | null | undefined, jobS?: number | null): string {
+  const s = entryS && entryS > 0 ? entryS : jobS && jobS > 0 ? jobS : 0;
+  return s ? `about ${describeDuration(s)}` : "";
 }
 
 export function formatClock(s: number): string {

@@ -16,7 +16,7 @@ import {
 } from "./server";
 import { applyFilter, filterBar, type FilterBar } from "./queuefilter";
 import { bulkText, prune, runEach, toggleAll } from "./queueselect";
-import { formatClock, previewSvg, progressPct, remainingText, sizeOf, sizeText, stepState } from "./stationlogic";
+import { cutTimeEstimate, formatClock, previewSvg, progressPct, remainingText, sizeOf, sizeText, stepState } from "./stationlogic";
 
 const POLL_MS = 2000;
 
@@ -272,6 +272,7 @@ export function openStation(session: Session, onSignOut: () => void, opts: { sta
     const material = preset ? `${presetLabel(preset)}` : next.presetId ?? "the chosen material";
     const size = job ? sizeOf(job.objects) : null;
     const jumping = next.jobId !== headEntry()?.jobId;
+    const cutTime = cutTimeEstimate(next.estimatedS, job?.estimate?.durationS);
     if (foreign(next)) {
       const from = next.station && next.station !== stationId ? next.station : next.framedOn;
       out.push(h("h2", {}, `Ticket ${next.ticket}${next.pupilId ? ` · ${pupilLabel(next.pupilId, next.pupilName)}` : ""}`),
@@ -288,7 +289,7 @@ export function openStation(session: Session, onSignOut: () => void, opts: { sta
     const facts = h("ul", { class: "st-facts" },
       h("li", {}, `Material: ${material}`),
       ...(size ? [h("li", {}, `Size: ${Math.round(size.w * 10) / 10} × ${Math.round(size.h * 10) / 10} mm`)] : []),
-      ...(next.estimatedS ? [h("li", {}, `About ${describeDuration(next.estimatedS)} to cut`)] : []),
+      ...(cutTime ? [h("li", { class: "st-time" }, "Estimated cutting time: ", h("b", {}, cutTime))] : []),
       ...(job?.origin.mode === "current-position" ? [h("li", {}, `Placed at the laser head (${job.origin.anchor.replace("-", " ")}). Move the head to that spot on your material before you Frame.`)] : []),
       ...(job?.warnings ?? []).map((w) => h("li", { class: "st-warn" }, w)));
     info.append(facts);
@@ -317,7 +318,8 @@ export function openStation(session: Session, onSignOut: () => void, opts: { sta
       button(step.framed ? "Frame again" : "Frame", () => void guard(async () => { await frameJob(session, next.jobId!, stationId, skip(next)); say("The laser is tracing the outline (laser off). Check it sits on your material."); }), step.canFrame && !busy ? "" : "disabled")));
     out.push(h("label", { class: "st-confirm" }, check, ` I have loaded ${material}`));
     out.push(h("div", { class: "st-actions" },
-      button("Start cutting", () => void guard(async () => { await assignJob(session, next.jobId!, stationId, true, skip(next)); confirmed = false; lastJob = null; }), step.canStart && !busy ? "go" : "disabled")));
+      button("Start cutting", () => void guard(async () => { await assignJob(session, next.jobId!, stationId, true, skip(next)); confirmed = false; lastJob = null; }), step.canStart && !busy ? "go" : "disabled"),
+      ...(cutTime ? [h("span", { class: "st-time" }, `Takes ${cutTime}`)] : [])));
     out.push(h("div", { class: "st-actions" },
       button("Not ready: let the next person go", () => void guard(async () => { await deferJob(session, next.jobId!); picked = null; }), "link"),
       button("Reject with a note…", () => void rejectWithNote(next), "danger")));

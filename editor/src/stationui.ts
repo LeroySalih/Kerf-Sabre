@@ -16,6 +16,7 @@ import {
 } from "./server";
 import { applyFilter, filterBar, type FilterBar } from "./queuefilter";
 import { bulkText, prune, runEach, toggleAll } from "./queueselect";
+import { configRights, stationConfigPanel, stationForm } from "./stationconfig";
 import { formatClock, previewSvg, progressPct, remainingText, sizeOf, sizeText, stepState } from "./stationlogic";
 
 const POLL_MS = 2000;
@@ -74,6 +75,8 @@ export function openStation(session: Session, onSignOut: () => void, opts: { sta
   // the queue list is kept across the 2-second redraws so its scroll position stays put; it fills the window and scrolls inside
   const qscroll = h("div");
   const qfit = fillWindow(qscroll, 36, 200);
+  // staff see the station's configuration above the pupils' part of the page; it is built once so typing in it survives the redraws
+  const config = configRights(session.role).show ? stationConfigPanel(session, stationId, () => (opts.onOtherStation ? opts.onOtherStation() : onSignOut())) : null;
 
   const say = (t: string, kind: "info" | "error" = "info") => { notice = t; noticeKind = kind; render(); };
   const guard = async (fn: () => Promise<unknown>) => {
@@ -159,7 +162,8 @@ export function openStation(session: Session, onSignOut: () => void, opts: { sta
     else panel.append(...readyPanel(next, st));
     if (notice) panel.append(h("p", { class: noticeKind === "error" ? "st-error" : "st-note", role: "alert" }, notice));
     main.append(panel);
-    root.replaceChildren(head, main);
+    config?.update(st);
+    root.replaceChildren(head, ...(config ? [config.el] : []), main);
     qbar.attach(qsec, qsec.children[1] ?? null, was); // the filter sits under the heading and keeps its focus across refreshes
     qfit.fit();
     qscroll.scrollTop = qtop;
@@ -339,7 +343,8 @@ export function openStationPicker(session: Session, onPick: (stationId: string) 
   const draw = async () => {
     try {
       const all = await listStations(session);
-      list.replaceChildren(h("h2", {}, "Choose a laser"), ...(all.length ? all.map((st) => h("p", {}, button(st.id, () => onPick(st.id), "on"), ` ${st.online ? `Connected · ${st.state ?? ""}` : "Cutter not connected"}`)) : [h("p", { class: "hint" }, "There are no stations yet. An admin can add one on the Admin site.")]));
+      const add = configRights(session.role).edit ? [h("p", {}, button("Add a station", () => void stationForm(session).then((saved) => { if (saved) void draw(); })))] : [];
+      list.replaceChildren(h("h2", {}, "Choose a laser"), ...add, ...(all.length ? all.map((st) => h("p", {}, button(st.id, () => onPick(st.id), "on"), ` ${st.online ? `Connected · ${st.state ?? ""}` : "Cutter not connected"}`)) : [h("p", { class: "hint" }, "There are no stations yet.")]));
     } catch (e) { list.replaceChildren(h("p", { class: "st-error", role: "alert" }, msg(e))); }
   };
   void draw();

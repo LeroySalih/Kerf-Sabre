@@ -2,8 +2,8 @@
 import { openClasses } from "../classesui";
 import { waitingText } from "../joingroup";
 import { openClassWork } from "../activitiesui";
-import { infoDialog, openDialog, type DialogValue } from "../dialog";
-import { profileFromForm, stationFields } from "../machineform";
+import { infoDialog, openDialog } from "../dialog";
+import { configRights, stationForm } from "../stationconfig";
 import { opText } from "../materialform";
 import { openMaterialDialog } from "./materialdialog";
 import { presetLabel, type Preset } from "../presets";
@@ -13,9 +13,9 @@ import { btn, el, fillWindow, modal, msg, shortDate } from "../dom";
 import { mountQueue } from "../stationui";
 import { previewSvg } from "../stationlogic";
 import {
-  addStaff, classActivities, classPupils, controlStation, disconnectStation, cutterCommand, cutterKinds, deleteMachine, getMachineDoc, listMachines, makeCutterPackage, putMachine, createClass, createSchool, mySchool, setAutoApprove, listPresets, createPreset, putPreset, describeDuration, listClasses, listQueue, listSchools, listStaff, listStations,
+  addStaff, classActivities, classPupils, createClass, createSchool, mySchool, setAutoApprove, listPresets, createPreset, putPreset, describeDuration, listClasses, listQueue, listSchools, listStaff, listStations,
   listJobsByStatus, pupilLabel, requeueJob, archivedPupils, deletePupilForever, myTerms, isPaid, hasActivities, deletePreset, STATUS_TEXT, removePupil, revokeStaff, updateClass,
-  type Activity, type CutterKind, type JobSummary, type Session, type StationInfo,
+  type Activity, type JobSummary, type Session,
   downloadExport,
 } from "../server";
 
@@ -28,7 +28,6 @@ const th = (...names: string[]) => el("tr", {}, ...names.map((n) => el("th", {},
 const table = (head: string[], rows: HTMLElement[]) => el("table", { class: "ad-table" }, th(...head), ...rows);
 const cell = (...k: (string | Node)[]) => el("td", {}, ...k);
 const actions = (...k: Node[]) => el("td", { class: "actions" }, el("div", {}, ...k));
-const bullets = (items: string[]) => items.map((t) => el("p", { class: "ad-li" }, "• " + t.replace(/<([^>]+)>/g, "$1")));
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 
 /** Run an action; a failure is told to the person, and the page redraws either way. */
@@ -79,7 +78,7 @@ const overview: Page = {
         card(waiting.length, "files waiting for approval", "queue", waiting.length > 0), card(queue.length, "in the queue or cutting", "queue"),
         card(`${online}/${stations.length}`, "stations online", "stations"), card(classes.length, "classes", "classes"),
         card(classes.some((c) => c.pupilCount == null) ? "–" : classes.reduce((n, c) => n + (c.pupilCount ?? 0), 0), "pupils", "pupils"));
-      [...cards.children].forEach((c, i) => { const to = ["queue", "queue", "stations", "classes", "pupils"][i]!; c.addEventListener("click", () => ctx.go(to)); });
+      [...cards.children].forEach((c, i) => { const to = ["queue", "queue", "stationpages", "classes", "pupils"][i]!; c.addEventListener("click", () => ctx.go(to)); });
       // Kerf's own work as a zip (UMS exports people and classes itself). Works while the school is read-only.
       const exportBtn = (scope: "school" | "classes", label: string) => btn(label, () => void downloadExport(ctx.session, scope).catch((e) => alert(e instanceof Error ? e.message : String(e))));
       const exports = el("p", {}, ...(ctx.session.role === "admin" ? [exportBtn("school", "Download all the school's Kerf work")] : []),
@@ -307,104 +306,6 @@ const materials: Page = {
   },
 };
 
-// ---------------------------------------------------------------- stations (the lasers, and the Cutter software that runs on each laser's PC)
-
-/** Add a station (no `cur`) or change one. Opens the form, then saves the profile. Resolves true if something was saved. */
-async function stationForm(s: Session, cur?: Record<string, unknown>): Promise<boolean> {
-  let typed: Record<string, DialogValue> | null = null;
-  for (;;) {
-    const fields = stationFields(cur as never).map((f) => (typed && f.key in typed ? { ...f, value: typed[f.key]! } : f));
-    const v = await openDialog(cur ? `Edit ${String(cur.id)}` : "Add a station", fields, { ok: "Save", intro: cur ? "The Cutter reads the laser's real settings when it connects." : "A station is one laser and the PC that runs it. You can get its Cutter software once it is saved." });
-    if (!v) return false;
-    try {
-      await putMachine(s, profileFromForm(v, cur));
-      return true;
-    } catch (e) {
-      await infoDialog("That didn't work", [msg(e)]);
-      typed = v; // a mistake does not mean typing it all again
-    }
-  }
-}
-
-/** The download and the command that starts the Cutter on one station's PC. School admins only. */
-async function cutterSoftware(s: Session, station: string): Promise<void> {
-  let kinds;
-  try { kinds = await cutterKinds(s); } catch (e) { await infoDialog("That didn't work", [msg(e)]); return; }
-  const { dlg, show } = modal("kdialog");
-  const kind = el("select", { "aria-label": "Which Cutter" },
-    new Option("Practice Cutter: behaves like a laser, cuts nothing", "practice"),
-    new Option(kinds["creality-falcon"].available ? "Creality Falcon Cutter: runs a Creality Falcon laser from a Windows PC" : "Creality Falcon Cutter (not built on this server yet)", "creality-falcon")) as HTMLSelectElement;
-  (kind.options[1] as HTMLOptionElement).disabled = !kinds["creality-falcon"].available;
-  const url = el("input", { type: "text", value: s.baseUrl || location.origin, "aria-label": "Server address", style: "min-width:22em" }) as HTMLInputElement;
-  const out = el("div");
-  const row = (label: string, cmd: string) => el("div", { class: "ad-cmd" }, el("div", { class: "hint" }, label), el("div", { class: "ad-token" }, cmd), btn("Copy", () => void navigator.clipboard?.writeText(cmd)));
-  const go = btn("Get the download and command", () => void (async () => {
-    try {
-      const p = await makeCutterPackage(s, station, kind.value as CutterKind);
-      const base = (url.value.trim() || location.origin).replace(/\/+$/, "");
-      const falcon = p.kind === "creality-falcon";
-      out.replaceChildren(
-        el("h3", {}, `1. Download (${falcon ? "Creality Falcon" : "practice"} Cutter for ${p.station})`),
-        el("p", {}, el("a", { class: "btnlink", href: `${base}${p.downloadPath}`, download: p.fileName }, `Download ${p.fileName}`), el("span", { class: "hint" }, `  Works for an hour (until ${new Date(p.expiresAt).toLocaleTimeString()}). The file holds no token.`)),
-        el("h3", {}, "2. On the PC"),
-        ...bullets(falcon
-          ? ["Unzip it anywhere (the Desktop is fine) and close LightBurn, LaserGRBL and any Creality software: only one program can use the laser's USB port.", "Open a Command Prompt in the unzipped <kerf-cutter> folder."]
-          : ["Unzip it, and open a terminal (Command Prompt on Windows) in the unzipped <kerf-cutter> folder.", "Install Python 3.11 or newer if it is not there, then once: <python -m pip install websockets>",
-             "Mac with Python from python.org: if the command stops with CERTIFICATE_VERIFY_FAILED, run this once (or double-click it in Finder; use your Python's version number), then run the command again: </Applications/Python\\ 3.12/Install\\ Certificates.command>"]),
-        el("h3", {}, "3. Run this command"),
-        ...(falcon ? [row("Windows (first time; it is remembered after that, so later you just double-click run_cutter.bat)", cutterCommand(base, p.token, p.station, "creality-falcon"))]
-                 : [row("Windows", cutterCommand(base, p.token, p.station, "practice", "windows")), row("Mac or Linux", cutterCommand(base, p.token, p.station, "practice", "unix"))]),
-        el("p", { class: "hint" }, `The token is shown only now and lets whoever has it connect as ${p.station}: keep it private. If it gets out, revoke ${p.station} on the Staff page and make a new one. Each time you press the button a new token is made; the old ones keep working until revoked.`),
-        el("p", { class: "hint" }, "Then open the Editor on that PC and sign in with the same token. The station shows as online here."));
-    } catch (e) { await infoDialog("That didn't work", [msg(e)]); }
-  })(), "on");
-  dlg.append(el("h2", {}, `Cutter software for ${station}`),
-    el("p", { class: "hint" }, "Use the address the PC types to reach this server, e.g. https://kerf.example.org or http://192.168.1.20:8000. \"localhost\" only works if the server runs on that same PC."),
-    el("div", { class: "ad-bar" }, el("label", {}, "Cutter ", kind), el("label", {}, "Server address ", url), go), out,
-    el("div", { class: "krow" }, btn("Close", () => dlg.close())));
-  await show();
-}
-
-const stations: Page = {
-  key: "stations", title: "Stations", lead: "The school's laser stations: add, change or remove one, see whether its Cutter is connected, and get the Cutter software with the command that starts it on that station's PC.",
-  mount(host, ctx) {
-    const s = ctx.session;
-    const isAdmin = s.role === "admin";
-    let redraw: () => void = () => {};
-    const draw = async () => {
-      const list = await listStations(s);
-      const machines = new Map((await listMachines(s)).map((m) => [m.id, m]));
-      const add = btn("Add a station", () => void (async () => { if (await stationForm(s)) redraw(); })(), "on");
-      const card = (st: StationInfo) => {
-        const m = machines.get(st.id);
-        const pct = st.progress && st.progress.totalLines > 0 ? Math.round((100 * st.progress.line) / st.progress.totalLines) : null;
-        const send = (c: "stop" | "pause" | "resume") => void attempt(() => controlStation(s, st.id, c), () => {});
-        return el("div", { class: "ad-card" }, el("h3", {}, st.id, " ", el("span", { class: `ad-tag ${st.online ? "ok" : "warn"}` }, st.online ? (st.state ?? "online") : "offline")),
-          el("div", { class: "hint" }, [m?.name, m ? `${m.bed.widthMm} x ${m.bed.heightMm} mm bed` : ""].filter(Boolean).join(" · ")),
-          el("div", { class: "hint" }, st.online ? `Cutter ${st.cutterVersion ?? "?"}` : `Last seen ${st.lastSeen ? new Date(st.lastSeen).toLocaleString() : "never"}`),
-          ...(st.currentJobId ? [el("p", {}, `Cutting ${st.currentJobId}${pct !== null ? ` · ${pct}%` : ""}`)] : []),
-          el("p", {}, el("span", { class: `ad-tag ${st.calibrated ? "ok" : "warn"}` }, st.calibrated ? "camera calibrated" : "camera not calibrated")),
-          el("div", { class: "row" },
-            ...(st.online && !st.currentJobId ? [btn("Disconnect Cutter", () => { if (confirm(`Disconnect the Cutter from ${st.id}? It stays disconnected until someone starts it again on its PC.`)) void attempt(() => disconnectStation(s, st.id), redraw); })] : []),
-            ...(st.online ? [btn("Pause", () => send("pause")), btn("Resume", () => send("resume")), btn("Stop", () => { if (confirm(`Stop ${st.id}?`)) send("stop"); }, "danger")] : [])),
-          el("div", { class: "row" },
-            btn("Edit", () => void (async () => {
-              let cur;
-              try { cur = await getMachineDoc(s, st.id); } catch (e) { await infoDialog("That didn't work", [msg(e)]); return; }
-              if (await stationForm(s, cur)) redraw();
-            })()),
-            ...(isAdmin ? [btn("Cutter software", () => void cutterSoftware(s, st.id), "on"),
-              btn("Delete", () => { if (confirm(`Delete ${st.id}? Its camera calibration and its Cutter tokens are removed too. This cannot be undone.`)) void attempt(() => deleteMachine(s, st.id), redraw); }, "danger")] : [])),
-          ...(st.calibrated ? [] : [el("p", { class: "hint" }, "To calibrate: at that station's PC, on its Station page, press \"Calibrate camera\" and enter a teacher token.")]));
-      };
-      host.replaceChildren(el("div", { class: "ad-bar" }, add),
-        list.length ? el("div", { class: "ad-stations" }, ...list.map(card)) : empty("No stations yet. Press \"Add a station\"."));
-    };
-    redraw = () => void draw().catch((e) => fail(host, e));
-    return refreshing(host, draw, 3000);
-  },
-};
-
 // ---------------------------------------------------------------- staff (school admins)
 
 const staff: Page = {
@@ -433,12 +334,13 @@ const staff: Page = {
 
 /** Technicians and admins: one link per laser to its Station page (the full-screen queue, Frame and Start at the laser PC). */
 export const stationPages: Page = {
-  key: "stationpages", title: "Station pages", lead: "Open a laser's Station page: its queue, then Frame and Start. Use it on the PC next to that laser.",
+  key: "stationpages", title: "Station pages", lead: "Open a laser's Station page: its queue, then Frame and Start. Use it on the PC next to that laser. A station's settings, and the command that starts its Cutter, are at the top of its Station page.",
   mount(host, ctx) {
     const s = ctx.session;
     const draw = async () => {
       const list = await listStations(s);
-      host.replaceChildren(...(list.length ? [table(["Laser", "Cutter", ""], list.map((st) => el("tr", {}, cell(el("b", {}, st.id)),
+      const bar = configRights(s.role).edit ? [el("div", { class: "ad-bar" }, btn("Add a station", () => void (async () => { if (await stationForm(s)) void draw().catch((e) => fail(host, e)); })(), "on"))] : [];
+      host.replaceChildren(...bar, ...(list.length ? [table(["Laser", "Cutter", ""], list.map((st) => el("tr", {}, cell(el("b", {}, st.id)),
         cell(st.online ? `Connected · ${st.state ?? ""}` : "Not connected"),
         actions(el("a", { class: "btnlink on", href: `/editor/?station=${encodeURIComponent(st.id)}` }, "Open station page")))))] : [empty("There are no stations yet.")]));
     };
@@ -483,8 +385,8 @@ export function pagesFor(role: string, features: Features | string | null | unde
   if (role === "platform") return platformPages();
   const f = featuresOf(features);
   if (role === "technician") return f.laser ? [stationPages] : []; // technicians run the stations and see nothing else here
-  const base = [...(f.laser ? [overview] : []), classes, pupils, ...(f.activities ? [activities] : []), ...(f.laser ? [queue] : []), materials, ...(f.laser ? [stations] : [])];
-  return role === "admin" ? [...base, ...(f.laser ? [stationPages] : []), schoolPage, ...(f.laser ? [staff] : [])] : base;
+  const base = [...(f.laser ? [overview] : []), classes, pupils, ...(f.activities ? [activities] : []), ...(f.laser ? [queue] : []), materials, ...(f.laser ? [stationPages] : [])];
+  return role === "admin" ? [...base, schoolPage, ...(f.laser ? [staff] : [])] : base;
 }
 
 /** School admins: the school's name and plan. Sign-in is the school account's (dino-ums), so there is nothing to set here. */

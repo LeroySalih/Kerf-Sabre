@@ -202,6 +202,18 @@ a.btnlink:hover { background: #eef0f3; }
 .st-fill { height: 100%; background: #f97316; transition: width 0.5s; }
 .st-cam { margin-top: 14px; max-width: 100%; border-radius: 8px; border: 1px solid var(--line); }
 .st-error { color: #b91c1c; font-weight: 600; }
+.st-config { margin: 16px 20px 0; }
+.st-config > summary { cursor: pointer; list-style-position: inside; }
+.st-config > summary h2 { display: inline; margin: 0; }
+.st-config[open] > summary { margin-bottom: 8px; }
+.st-cfg-status { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; color: var(--muted, #555); margin-bottom: 10px; }
+.st-cfg-status .tag.ok { background: #dcfce7; color: #166534; }
+.st-cfg-status .tag.warn { background: #ffedd5; color: #9a3412; }
+.st-cfg-status .tag { border-radius: 999px; padding: 2px 10px; font-size: 13px; }
+.st-cfg-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 8px 0; }
+.st-cfg-row select, .st-cfg-row input { font-size: 15px; padding: 6px 8px; height: auto; }
+.st-config button { font-size: 15px; padding: 6px 14px; height: auto; line-height: 1.3; }
+.st-cfg-cmd { flex: 1; height: auto; min-width: 24em; font-family: ui-monospace, monospace; font-size: 13px; padding: 6px 8px; }
 .st-ok { color: #166534; font-weight: 600; }
 .st-note { color: #1d4ed8; }
 .kdialog.teacher { min-width: 640px; max-width: 920px; }

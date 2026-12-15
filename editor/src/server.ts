@@ -182,6 +182,9 @@ export const myActivity = (s: Session, id: string, f?: Fetch) => request<MyActiv
 export const submitActivity = (s: Session, id: string, jobId?: string, f?: Fetch) => request<PupilWork>(s, "POST", `/activities/${encodeURIComponent(id)}/submit`, jobId ? { jobId } : {}, f);
 
 export const listPresets = (s: Session, f?: Fetch) => request<Preset[]>(s, "GET", "/presets", undefined, f);
+/** One version of a material: with `version`, the one a file was sent with (what its G-code uses), else the latest. */
+export const getPreset = (s: Session, id: string, version?: number, f?: Fetch) =>
+  request<Preset>(s, "GET", `/presets/${encodeURIComponent(id)}${version ? `?version=${version}` : ""}`, undefined, f);
 export const createPreset = (s: Session, p: Preset, f?: Fetch) => request<Preset>(s, "POST", "/presets", p, f);
 /** Every edit becomes the material's next version on the server; files already sent keep the version they were sent with. */
 export const putPreset = (s: Session, p: Preset, f?: Fetch) => request<Preset>(s, "PUT", `/presets/${encodeURIComponent(p.id)}`, p, f);

@@ -2,6 +2,7 @@
 import { flatten, transformPath } from "./geometry";
 import type { JobObject } from "./job";
 import { fromJobObjects } from "./job";
+import { formatOperation, resolvePreset, type Operation, type Preset } from "./presets";
 import { describeDuration, type Extent, type QueueEntry, type StationInfo } from "./server";
 
 export interface StepState {
@@ -96,4 +97,32 @@ export function sizeText(e: Extent | null | undefined): string {
   if (!e || !(e.widthMm >= 0) || !(e.heightMm >= 0)) return "";
   const r = (n: number) => String(Math.round(n * 10) / 10);
   return `${r(e.widthMm)} \u00d7 ${r(e.heightMm)} mm`;
+}
+
+/** What the Station page shows of the material settings a file cuts with. */
+export interface JobSettings {
+  /** "100% power, 3 mm/s, 2 passes, air on" for this laser (its own settings applied). */
+  cut: string;
+  score: string;
+  /** The material has been edited since the file was sent and now cuts or scores differently on this laser; the file still uses `cut`/`score`. */
+  newer: { version: number; cut: string; score: string } | null;
+}
+
+const sameOp = (a: Operation, b: Operation) => a.powerPct === b.powerPct && a.speedMmPerS === b.speedMmPerS && a.passes === b.passes && a.airAssist === b.airAssist
+  && ((a as { dashMm?: number }).dashMm ?? 0) === ((b as { dashMm?: number }).dashMm ?? 0);
+
+/**
+ * The settings a file really cuts with on `stationId`: those of the material version it was sent with (`sent`, which the server's
+ * G-code uses), not the latest. `latest` is the material as it is now; when it differs on this laser, `newer` says so. Null while the
+ * sent version is not known, so the page never shows settings it is not sure of.
+ */
+export function jobSettings(sent: Preset | undefined, latest: Preset | undefined, stationId: string): JobSettings | null {
+  if (!sent) return null;
+  const r = resolvePreset(sent, stationId);
+  let newer: JobSettings["newer"] = null;
+  if (latest && latest.id === sent.id && latest.version > sent.version) {
+    const l = resolvePreset(latest, stationId);
+    if (!sameOp(l.cut, r.cut) || !sameOp(l.score, r.score) || l.kerfMm !== r.kerfMm) newer = { version: latest.version, cut: formatOperation(l.cut), score: formatOperation(l.score) };
+  }
+  return { cut: formatOperation(r.cut), score: formatOperation(r.score), newer };
 }

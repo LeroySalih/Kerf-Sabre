@@ -191,6 +191,8 @@ a.btnlink:hover { background: #eef0f3; }
 .st-warn { color: #b45309; }
 .st-say { font-size: 18px; font-weight: 600; margin: 14px 0 8px; }
 .st-time { font-size: 15px; }
+.st-title-time { white-space: nowrap; }
+.st-settings { font-variant-numeric: tabular-nums; }
 span.st-time { margin-left: 10px; color: #333; }
 .st-confirm { display: block; margin: 10px 0 14px; font-size: 16px; }
 .st-confirm input { width: 20px; height: 20px; vertical-align: -4px; }

@@ -11,14 +11,14 @@ import { fillWindow } from "./dom";
 import { adminHref, navFor } from "./admin/navlist";
 import { findPreset, presetLabel, setPresets, type Preset } from "./presets";
 import {
-  STATUS_TEXT, ServerError, changeJobDesign, changeJobPreset, disconnectStation, listPresets, markTested, pupilLabel, takeJob, approveJob, assignJob, cameraUrl, cancelJob, controlStation, deferJob, describeDuration, frameJob, getCalibration, getJob, getMachine, placeJob,
+  STATUS_TEXT, ServerError, changeJobDesign, changeJobPreset, disconnectStation, getPreset, listPresets, markTested, pupilLabel, takeJob, approveJob, assignJob, cameraUrl, cancelJob, controlStation, deferJob, describeDuration, frameJob, getCalibration, getJob, getMachine, placeJob,
   listJobsByStatus, listQueue, listStations, moveInQueue, rejectJob,
   type JobSummary, type QueueEntry, type Session, type StationInfo,
 } from "./server";
 import { applyFilter, filterBar, type FilterBar } from "./queuefilter";
 import { bulkText, prune, runEach, toggleAll } from "./queueselect";
 import { configRights, stationConfigPanel, stationForm } from "./stationconfig";
-import { cutTimeEstimate, formatClock, jobsToLoad, previewSvg, progressPct, remainingText, sizeOf, sizeText, stepState } from "./stationlogic";
+import { cutTimeEstimate, formatClock, jobSettings, jobsToLoad, previewSvg, progressPct, remainingText, sizeOf, sizeText, stepState } from "./stationlogic";
 
 const POLL_MS = 2000;
 
@@ -57,6 +57,10 @@ export function openStation(session: Session, onSignOut: () => void, opts: { sta
   root.replaceChildren();
   const stationId = opts.stationId ?? session.id;
   const jobCache = new Map<string, Awaited<ReturnType<typeof getJob>>>();
+  /** Material versions files were sent with ("id@version"): a version never changes, so each is fetched once. */
+  const sentPresets = new Map<string, Preset>();
+  const sentKey = (p: { id: string; version: number }) => `${p.id}@${p.version}`;
+  let presetPolls = 0;
   let confirmed = false;
   let confirmedFor = "";
   let notice = "";
@@ -113,6 +117,14 @@ export function openStation(session: Session, onSignOut: () => void, opts: { sta
     if (st?.cameraAvailable) { const u = await cameraUrl(session, stationId); if (u) { if (cam) URL.revokeObjectURL(cam); cam = u; } }
     const next = focusEntry();
     for (const id of jobsToLoad([next?.jobId, st?.currentJobId], jobCache)) { try { jobCache.set(id, await getJob(session, id)); } catch { /* retry next poll */ } }
+    // the material as it is now (a teacher may edit it while this page is open) and the version the selected file was sent with
+    if (presetPolls++ % 15 === 0) { try { setPresets(await listPresets(session)); } catch { /* try again later */ } }
+    const sent = next?.jobId ? jobCache.get(next.jobId)?.preset : undefined;
+    if (sent && !sentPresets.has(sentKey(sent))) {
+      const now = findPreset(sent.id);
+      if (now?.version === sent.version) sentPresets.set(sentKey(sent), now);
+      else { try { sentPresets.set(sentKey(sent), await getPreset(session, sent.id, sent.version)); } catch { /* retry next poll */ } }
+    }
     render();
   }
 
@@ -287,23 +299,29 @@ export function openStation(session: Session, onSignOut: () => void, opts: { sta
     const size = job ? sizeOf(job.objects) : null;
     const jumping = next.jobId !== headEntry()?.jobId;
     const cutTime = cutTimeEstimate(next.estimatedS, job?.estimate?.durationS);
+    // the cutting time is part of the title: it decides what gets cut in the time left in a lesson
+    const titleTime = cutTime ? [" · ", h("span", { class: "st-title-time" }, `${cutTime} to cut`)] : [];
+    const settings = job ? jobSettings(sentPresets.get(sentKey(job.preset)), findPreset(job.preset.id), stationId) : null;
     if (foreign(next)) {
       const from = next.station && next.station !== stationId ? next.station : next.framedOn;
-      out.push(h("h2", {}, `Ticket ${next.ticket}${next.pupilId ? ` · ${pupilLabel(next.pupilId, next.pupilName)}` : ""}`),
+      out.push(h("h2", {}, `Ticket ${next.ticket}${next.pupilId ? ` · ${pupilLabel(next.pupilId, next.pupilName)}` : ""}`, ...titleTime),
         h("p", { class: "st-note" }, `This file is for ${from}. If ${stationId} should cut it instead, take it over: it keeps its place in the queue and ${from} will no longer offer it.`),
         h("div", { class: "st-actions" },
           button(`Take over for ${stationId}`, () => void guard(async () => { await takeJob(session, next.jobId!, stationId); picked = next.jobId!; say(`${stationId} now has ticket ${next.ticket}.`); }), busy ? "disabled" : "on"),
           button("Reject with a note…", () => void rejectWithNote(next), "danger")));
       return out;
     }
-    out.push(h("h2", {}, `${jumping ? "Selected" : "Next"}: ticket ${next.ticket}${next.pupilId ? ` · ${pupilLabel(next.pupilId, next.pupilName)}` : ""}`));
+    out.push(h("h2", {}, `${jumping ? "Selected" : "Next"}: ticket ${next.ticket}${next.pupilId ? ` · ${pupilLabel(next.pupilId, next.pupilName)}` : ""}`, ...titleTime));
     if (jumping) out.push(h("p", { class: "st-note" }, `This is not the next file in the queue${headEntry() ? ` (ticket ${headEntry()!.ticket} is)` : ""}. Cutting it now takes it ahead of the others.`, button("Back to the next file", () => { picked = null; confirmed = false; void refresh(); }, "link")));
     const info = h("div", { class: "st-info" });
     if (job) { const pv = h("div", { class: "st-preview" }); pv.innerHTML = previewSvg(job.objects); info.append(pv); }
     const facts = h("ul", { class: "st-facts" },
       h("li", {}, `Material: ${material}`),
       ...(size ? [h("li", {}, `Size: ${Math.round(size.w * 10) / 10} × ${Math.round(size.h * 10) / 10} mm`)] : []),
-      ...(cutTime ? [h("li", { class: "st-time" }, "Estimated cutting time: ", h("b", {}, cutTime))] : []),
+      ...(settings ? [h("li", { class: "st-settings" }, `Cut: ${settings.cut}`), h("li", { class: "st-settings" }, `Score: ${settings.score}`)] : []),
+      ...(settings?.newer ? [h("li", { class: "st-warn" }, `${material} has been changed since this file was sent, and this file still uses the settings above. The new settings are Cut: ${settings.newer.cut}; Score: ${settings.newer.score}.`,
+        ...(["technician", "teacher", "admin"].includes(session.role) && !busy ? [" ", button("Use the new settings", () => void guard(async () => { await changeJobPreset(session, next.jobId!, job!.preset.id); jobCache.delete(next.jobId!); confirmed = false; say(`Ticket ${next.ticket} now uses the new ${material} settings. It keeps its place in the queue. Frame it again before cutting.`); }), "link")] : [])
+      )] : []),
       ...(job?.origin.mode === "current-position" ? [h("li", {}, `Placed at the laser head (${job.origin.anchor.replace("-", " ")}). Move the head to that spot on your material before you Frame.`)] : []),
       ...(job?.warnings ?? []).map((w) => h("li", { class: "st-warn" }, w)));
     info.append(facts);

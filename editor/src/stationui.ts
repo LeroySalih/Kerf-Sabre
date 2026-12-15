@@ -16,7 +16,7 @@ import {
 } from "./server";
 import { applyFilter, filterBar, type FilterBar } from "./queuefilter";
 import { bulkText, prune, runEach, toggleAll } from "./queueselect";
-import { formatClock, previewSvg, progressPct, remainingText, sizeOf, sizeText, stepState } from "./stationlogic";
+import { formatClock, jobsToLoad, previewSvg, progressPct, remainingText, sizeOf, sizeText, stepState } from "./stationlogic";
 
 const POLL_MS = 2000;
 
@@ -108,7 +108,7 @@ export function openStation(session: Session, onSignOut: () => void, opts: { sta
     }
     if (st?.cameraAvailable) { const u = await cameraUrl(session, stationId); if (u) { if (cam) URL.revokeObjectURL(cam); cam = u; } }
     const next = focusEntry();
-    if (next?.jobId && !jobCache.has(next.jobId)) { try { jobCache.set(next.jobId, await getJob(session, next.jobId)); } catch { /* retry next poll */ } }
+    for (const id of jobsToLoad([next?.jobId, st?.currentJobId], jobCache)) { try { jobCache.set(id, await getJob(session, id)); } catch { /* retry next poll */ } }
     render();
   }
 
@@ -221,7 +221,16 @@ export function openStation(session: Session, onSignOut: () => void, opts: { sta
         button(paused ? "Resume" : "Pause", () => void guard(() => controlStation(session, stationId, paused ? "resume" : "pause"))),
         button("Stop", () => { if (confirm("Stop cutting now? The job cannot be restarted from where it stopped.")) void guard(() => controlStation(session, stationId, "stop")); }, "danger")),
     ];
-    if (cam) out.push(h("img", { class: "st-cam", src: cam, alt: "Camera view of the laser bed" }));
+    // the design beside the camera picture, so the pupil can see what the laser is cutting and check it against the bed
+    const job = st.currentJobId ? jobCache.get(st.currentJobId) : undefined;
+    const svg = job ? previewSvg(job.objects, 360) : "";
+    const watch = h("div", { class: "st-watch" });
+    if (svg) {
+      const pv = h("div", { class: "st-preview st-design" }); pv.innerHTML = svg;
+      watch.append(h("figure", {}, pv, h("figcaption", {}, "The design")));
+    }
+    if (cam) watch.append(h("figure", {}, h("img", { class: "st-cam", src: cam, alt: "Camera view of the laser bed" }), h("figcaption", {}, "The laser camera")));
+    if (watch.childElementCount) out.push(watch);
     return out;
   }
 

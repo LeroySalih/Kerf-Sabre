@@ -11,6 +11,7 @@ import { termsText } from "../termsform";
 import { applyFilter, filterBar } from "../queuefilter";
 import { btn, el, fillWindow, modal, msg, shortDate } from "../dom";
 import { mountQueue } from "../stationui";
+import { navFor, type Features } from "./navlist";
 import { previewSvg } from "../stationlogic";
 import {
   addStaff, classActivities, classPupils, controlStation, disconnectStation, cutterCommand, cutterKinds, deleteMachine, getMachineDoc, listMachines, makeCutterPackage, putMachine, createClass, createSchool, mySchool, setAutoApprove, listPresets, createPreset, putPreset, describeDuration, listClasses, listQueue, listSchools, listStaff, listStations,
@@ -473,18 +474,12 @@ const schools: Page = {
   },
 };
 
-type Features = { laser: boolean; activities: boolean };
-const featuresOf = (f: Features | string | null | undefined): Features =>
-  f && typeof f === "object" ? f : f === "free" ? { laser: false, activities: false } : { laser: true, activities: true };
-
-/** The School Admin site's pages for this role and what the school's plan gives it (`features` from /auth/me, or an older
- * server's plan name). Without the laser there is no queue, overview, lasers or Station pages; without activities, no Activities page. */
+/** The School Admin site's pages for this role and what the school's plan gives it: the menu in `navlist.ts` (which the
+ * Station page shows too), each entry drawn by its page here. */
 export function pagesFor(role: string, features: Features | string | null | undefined = "paid"): Page[] {
   if (role === "platform") return platformPages();
-  const f = featuresOf(features);
-  if (role === "technician") return f.laser ? [stationPages] : []; // technicians run the stations and see nothing else here
-  const base = [...(f.laser ? [overview] : []), classes, pupils, ...(f.activities ? [activities] : []), ...(f.laser ? [queue] : []), materials, ...(f.laser ? [stations] : [])];
-  return role === "admin" ? [...base, ...(f.laser ? [stationPages] : []), schoolPage, ...(f.laser ? [staff] : [])] : base;
+  const all: Record<string, Page> = { overview, classes, pupils, activities, queue, materials, stations, stationpages: stationPages, school: schoolPage, staff };
+  return navFor(role, features).map((n) => all[n.key]!);
 }
 
 /** School admins: the school's name and plan. Sign-in is the school account's (dino-ums), so there is nothing to set here. */

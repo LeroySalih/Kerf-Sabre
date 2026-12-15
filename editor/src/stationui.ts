@@ -8,6 +8,7 @@ import { confirmDialog, infoDialog, openDialog } from "./dialog";
 import { describeDuplicates } from "./dedupe";
 import { dedupeJob, openPathsOf } from "./stationfix";
 import { fillWindow } from "./dom";
+import { adminHref, navFor } from "./admin/navlist";
 import { findPreset, presetLabel, setPresets, type Preset } from "./presets";
 import {
   STATUS_TEXT, ServerError, changeJobDesign, changeJobPreset, disconnectStation, listPresets, markTested, pupilLabel, takeJob, approveJob, assignJob, cameraUrl, cancelJob, controlStation, deferJob, describeDuration, frameJob, getCalibration, getJob, getMachine, placeJob,
@@ -142,8 +143,8 @@ export function openStation(session: Session, onSignOut: () => void, opts: { sta
       ...(st?.online && session.role !== "station" && !st.currentJobId ? [button("Disconnect Cutter", () => { if (confirm(`Disconnect the Cutter from ${stationId}? It stays disconnected until someone starts it again on its PC.`)) void guard(() => disconnectStation(session, stationId)); })] : []),
       ...(opts.onOtherStation ? [button("Other stations", () => opts.onOtherStation!())] : []),
       ...(session.role === "admin" || session.role === "teacher" ? [h("a", { class: "btnlink", href: "/editor/" }, "Editor")] : []),
-      ...(session.role === "admin" || session.role === "technician" ? [h("a", { class: "btnlink", href: "/admin/" }, "Admin site")] : []),
       button("Sign out", onSignOut));
+    const menu = adminMenu(session);
     const was = qbar.capture();
     const main = h("div", { class: "st-main" });
     const shownQueue = applyFilter(data.queue, qbar.get());
@@ -159,7 +160,7 @@ export function openStation(session: Session, onSignOut: () => void, opts: { sta
     else panel.append(...readyPanel(next, st));
     if (notice) panel.append(h("p", { class: noticeKind === "error" ? "st-error" : "st-note", role: "alert" }, notice));
     main.append(panel);
-    root.replaceChildren(head, main);
+    root.replaceChildren(head, ...(menu ? [menu] : []), main);
     qbar.attach(qsec, qsec.children[1] ?? null, was); // the filter sits under the heading and keeps its focus across refreshes
     qfit.fit();
     qscroll.scrollTop = qtop;
@@ -331,6 +332,15 @@ export function openStation(session: Session, onSignOut: () => void, opts: { sta
   render();
 }
 
+/** The Admin site's menu, on the Station pages too, for the staff who have one (a laser PC's station token has none). Each entry
+ * opens that Admin page; "Station pages" is shown as the page you are on. */
+export function adminMenu(session: Session): HTMLElement | null {
+  const items = navFor(session.role, session.features ?? session.plan);
+  if (!items.length) return null;
+  return h("nav", { class: "st-nav", "aria-label": "Admin pages" },
+    ...items.map((n) => h("a", { class: n.key === "stationpages" ? "btnlink on" : "btnlink", href: adminHref(n.key) }, n.title)));
+}
+
 /** A technician chooses which laser's Station page to open. */
 export function openStationPicker(session: Session, onPick: (stationId: string) => void, onSignOut: () => void): void {
   const root = document.getElementById("station")!;
@@ -343,8 +353,9 @@ export function openStationPicker(session: Session, onPick: (stationId: string) 
     } catch (e) { list.replaceChildren(h("p", { class: "st-error", role: "alert" }, msg(e))); }
   };
   void draw();
+  const menu = adminMenu(session);
   root.replaceChildren(h("header", { class: "st-head" }, h("strong", {}, "Kerf"), h("span", {}, "Station pages"), h("span", { class: "spacer" }),
-    ...(session.role === "admin" || session.role === "technician" ? [h("a", { class: "btnlink", href: "/admin/" }, "Admin site")] : []), button("Sign out", onSignOut)), h("div", { class: "st-main" }, list));
+    button("Sign out", onSignOut)), ...(menu ? [menu] : []), h("div", { class: "st-main" }, list));
 }
 
 export function closeStation(): void {

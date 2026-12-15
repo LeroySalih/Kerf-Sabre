@@ -352,3 +352,7 @@ td.cell.st-todo { background: #f9fafb; }
 /* The school's data agreement has ended (read_only) or is not signed yet (none): a banner on every page (agreement.ts). */
 .kerf-agreement { position: sticky; top: 0; z-index: 1000; padding: 8px 16px; font: 600 14px/1.4 system-ui, sans-serif; text-align: center; background: #fef3c7; color: #78350f; border-bottom: 1px solid #f59e0b; }
 .kerf-agreement[data-state="read_only"] { background: #fee2e2; color: #7f1d1d; border-bottom-color: #ef4444; }
+/* the Admin site's menu on the Station pages (same look as the Admin site's .ad-nav) */
+.st-nav { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 20px; background: var(--panel-2); border-bottom: 1px solid var(--line); }
+.st-nav a.btnlink { height: 32px; }
+a.btnlink.on, a.btnlink.on:hover { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }

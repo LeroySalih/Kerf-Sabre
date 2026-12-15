@@ -61,6 +61,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(app: FastAPI):
         db.create_all(strict=settings.auth_mode != "pins")
         seed(db, settings)
+        if settings.demo_queue:  # the preview copy only
+            from .demo_queue import fill
+
+            fill(db, settings)
         yield
         app.state.hub.close()
 

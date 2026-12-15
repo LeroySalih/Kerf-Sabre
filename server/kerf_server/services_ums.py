@@ -222,6 +222,10 @@ def _school_for(s, cfg: Settings, group_id: str, group_name: str, role: str, app
 
         row = create_school(s, school_id_for(s, group_name or "school"), group_id)
         audit.info("ums_school_created school=%s", row.id)
+        if cfg.demo_queue:  # the preview copy only: a new school gets demo files in its queue straight away
+            from .demo_queue import fill_school_safely
+
+            fill_school_safely(s, cfg, row.id)
     return row
 
 

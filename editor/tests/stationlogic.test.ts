@@ -3,7 +3,7 @@ import { Doc } from "../src/doc";
 import { circle, rectangle, translation } from "../src/geometry";
 import { buildJob } from "../src/job";
 import type { QueueEntry, StationInfo } from "../src/server";
-import { formatClock, previewSvg, progressPct, remainingText, sizeOf, stepState } from "../src/stationlogic";
+import { cutTimeEstimate, formatClock, jobsToLoad, previewSvg, progressPct, remainingText, sizeOf, stepState } from "../src/stationlogic";
 
 const entry = (over: Partial<QueueEntry> = {}): QueueEntry => ({ ticket: 4, jobId: "job-1", status: "approved", position: 1, own: false, next: true, ...over });
 const station = (over: Partial<StationInfo> = {}): StationInfo => ({ id: "station-1", online: true, state: "Idle", ...over });
@@ -98,5 +98,30 @@ describe("remainingText", () => {
     expect(remainingText({ jobId: "j", line: 1, totalLines: 2, actualS: 60 })).toBe("");
     expect(remainingText({ jobId: "j", line: 1, totalLines: 2, estimatedS: 300 })).toBe("");
     expect(remainingText(null, 300)).toBe("");
+  });
+});
+
+describe("cutTimeEstimate", () => {
+  it("shows the queue entry's estimate before a cut", () => {
+    expect(cutTimeEstimate(22 * 60)).toBe("about 22 min");
+    expect(cutTimeEstimate(90 * 60, 5)).toBe("about 1 h 30 min");
+  });
+  it("falls back to the job's own estimate when the queue has none", () => {
+    expect(cutTimeEstimate(null, 20)).toBe("about 20 s");
+    expect(cutTimeEstimate(0, 600)).toBe("about 10 min");
+  });
+  it("shows nothing when there is no estimate", () => {
+    expect(cutTimeEstimate(undefined, undefined)).toBe("");
+    expect(cutTimeEstimate(null, 0)).toBe("");
+  });
+});
+
+describe("jobsToLoad", () => {
+  it("loads the job on the laser as well as the one on show, so its design can sit beside the camera", () => {
+    expect(jobsToLoad(["job-2", "job-1"], new Set<string>())).toEqual(["job-2", "job-1"]);
+  });
+  it("loads each job once and skips ones already loaded or missing", () => {
+    expect(jobsToLoad(["job-1", "job-1"], new Set<string>())).toEqual(["job-1"]);
+    expect(jobsToLoad(["job-1", null, undefined, "job-3"], new Set(["job-1"]))).toEqual(["job-3"]);
   });
 });

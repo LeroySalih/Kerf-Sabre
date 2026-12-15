@@ -2,7 +2,7 @@
 import { flatten, transformPath } from "./geometry";
 import type { JobObject } from "./job";
 import { fromJobObjects } from "./job";
-import type { Extent, QueueEntry, StationInfo } from "./server";
+import { describeDuration, type Extent, type QueueEntry, type StationInfo } from "./server";
 
 export interface StepState {
   /** What the pupil should do next, in a sentence. */
@@ -51,6 +51,15 @@ export function remainingText(p: StationInfo["progress"], fallbackEstimateS = 0)
   return left > 0 ? `about ${formatClock(left)} left` : "taking a little longer than estimated";
 }
 
+/**
+ * The estimated cutting time to show before a cut starts: the queue entry's estimate, else the job's own. Empty when neither has one, so
+ * the page never shows a made-up time.
+ */
+export function cutTimeEstimate(entryS: number | null | undefined, jobS?: number | null): string {
+  const s = entryS && entryS > 0 ? entryS : jobS && jobS > 0 ? jobS : 0;
+  return s ? `about ${describeDuration(s)}` : "";
+}
+
 export function formatClock(s: number): string {
   const m = Math.floor(s / 60), sec = Math.round(s % 60);
   return `${m}:${String(sec).padStart(2, "0")}`;
@@ -68,6 +77,12 @@ export function previewSvg(objects: JobObject[], size = 220): string {
   const lines = shapes.map((s) => `<polyline fill="none" stroke="${s.layer === "cut" ? "#dc2626" : "#2563eb"}" stroke-width="1.5" vector-effect="non-scaling-stroke" points="${s.pts.map((p) => `${r(p.x - minX)},${r(maxY - p.y)}`).join(" ")}${s.closed ? ` ${r(s.pts[0]!.x - minX)},${r(maxY - s.pts[0]!.y)}` : ""}"/>`);
   const box = `<rect x="0" y="0" width="${r(w)}" height="${r(h)}" fill="none" stroke="#9ca3af" stroke-dasharray="4 3" stroke-width="1" vector-effect="non-scaling-stroke"/>`;
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="${r(-pad)} ${r(-pad)} ${r(w + 2 * pad)} ${r(h + 2 * pad)}" role="img" aria-label="Outline of the job, ${r(w)} by ${r(h)} millimetres">${box}${lines.join("")}</svg>`;
+}
+
+/** The jobs the Station page must load: the one on show and, while cutting, the one on the laser (its design is shown
+ *  beside the camera picture). Each once, and not ones already loaded. */
+export function jobsToLoad(ids: (string | null | undefined)[], loaded: { has(id: string): boolean }): string[] {
+  return [...new Set(ids.filter((id): id is string => !!id && !loaded.has(id)))];
 }
 
 export const sizeOf = (objects: JobObject[]): { w: number; h: number } | null => {

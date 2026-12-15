@@ -8,6 +8,7 @@ import { confirmDialog, infoDialog, openDialog } from "./dialog";
 import { describeDuplicates } from "./dedupe";
 import { dedupeJob, openPathsOf } from "./stationfix";
 import { fillWindow } from "./dom";
+import { adminHref, navFor } from "./admin/navlist";
 import { findPreset, presetLabel, setPresets, type Preset } from "./presets";
 import {
   STATUS_TEXT, ServerError, changeJobDesign, changeJobPreset, disconnectStation, listPresets, markTested, pupilLabel, takeJob, approveJob, assignJob, cameraUrl, cancelJob, controlStation, deferJob, describeDuration, frameJob, getCalibration, getJob, getMachine, placeJob,
@@ -17,7 +18,7 @@ import {
 import { applyFilter, filterBar, type FilterBar } from "./queuefilter";
 import { bulkText, prune, runEach, toggleAll } from "./queueselect";
 import { configRights, stationConfigPanel, stationForm } from "./stationconfig";
-import { formatClock, previewSvg, progressPct, remainingText, sizeOf, sizeText, stepState } from "./stationlogic";
+import { cutTimeEstimate, formatClock, jobsToLoad, previewSvg, progressPct, remainingText, sizeOf, sizeText, stepState } from "./stationlogic";
 
 const POLL_MS = 2000;
 
@@ -111,7 +112,7 @@ export function openStation(session: Session, onSignOut: () => void, opts: { sta
     }
     if (st?.cameraAvailable) { const u = await cameraUrl(session, stationId); if (u) { if (cam) URL.revokeObjectURL(cam); cam = u; } }
     const next = focusEntry();
-    if (next?.jobId && !jobCache.has(next.jobId)) { try { jobCache.set(next.jobId, await getJob(session, next.jobId)); } catch { /* retry next poll */ } }
+    for (const id of jobsToLoad([next?.jobId, st?.currentJobId], jobCache)) { try { jobCache.set(id, await getJob(session, id)); } catch { /* retry next poll */ } }
     render();
   }
 
@@ -145,8 +146,8 @@ export function openStation(session: Session, onSignOut: () => void, opts: { sta
       ...(st?.online && session.role !== "station" && !st.currentJobId ? [button("Disconnect Cutter", () => { if (confirm(`Disconnect the Cutter from ${stationId}? It stays disconnected until someone starts it again on its PC.`)) void guard(() => disconnectStation(session, stationId)); })] : []),
       ...(opts.onOtherStation ? [button("Other stations", () => opts.onOtherStation!())] : []),
       ...(session.role === "admin" || session.role === "teacher" ? [h("a", { class: "btnlink", href: "/editor/" }, "Editor")] : []),
-      ...(session.role === "admin" || session.role === "technician" ? [h("a", { class: "btnlink", href: "/admin/" }, "Admin site")] : []),
       button("Sign out", onSignOut));
+    const menu = adminMenu(session);
     const was = qbar.capture();
     const main = h("div", { class: "st-main" });
     const shownQueue = applyFilter(data.queue, qbar.get());
@@ -163,7 +164,7 @@ export function openStation(session: Session, onSignOut: () => void, opts: { sta
     if (notice) panel.append(h("p", { class: noticeKind === "error" ? "st-error" : "st-note", role: "alert" }, notice));
     main.append(panel);
     config?.update(st);
-    root.replaceChildren(head, ...(config ? [config.el] : []), main);
+    root.replaceChildren(head, ...(menu ? [menu] : []), ...(config ? [config.el] : []), main);
     qbar.attach(qsec, qsec.children[1] ?? null, was); // the filter sits under the heading and keeps its focus across refreshes
     qfit.fit();
     qscroll.scrollTop = qtop;
@@ -225,7 +226,16 @@ export function openStation(session: Session, onSignOut: () => void, opts: { sta
         button(paused ? "Resume" : "Pause", () => void guard(() => controlStation(session, stationId, paused ? "resume" : "pause"))),
         button("Stop", () => { if (confirm("Stop cutting now? The job cannot be restarted from where it stopped.")) void guard(() => controlStation(session, stationId, "stop")); }, "danger")),
     ];
-    if (cam) out.push(h("img", { class: "st-cam", src: cam, alt: "Camera view of the laser bed" }));
+    // the design beside the camera picture, so the pupil can see what the laser is cutting and check it against the bed
+    const job = st.currentJobId ? jobCache.get(st.currentJobId) : undefined;
+    const svg = job ? previewSvg(job.objects, 360) : "";
+    const watch = h("div", { class: "st-watch" });
+    if (svg) {
+      const pv = h("div", { class: "st-preview st-design" }); pv.innerHTML = svg;
+      watch.append(h("figure", {}, pv, h("figcaption", {}, "The design")));
+    }
+    if (cam) watch.append(h("figure", {}, h("img", { class: "st-cam", src: cam, alt: "Camera view of the laser bed" }), h("figcaption", {}, "The laser camera")));
+    if (watch.childElementCount) out.push(watch);
     return out;
   }
 
@@ -276,6 +286,7 @@ export function openStation(session: Session, onSignOut: () => void, opts: { sta
     const material = preset ? `${presetLabel(preset)}` : next.presetId ?? "the chosen material";
     const size = job ? sizeOf(job.objects) : null;
     const jumping = next.jobId !== headEntry()?.jobId;
+    const cutTime = cutTimeEstimate(next.estimatedS, job?.estimate?.durationS);
     if (foreign(next)) {
       const from = next.station && next.station !== stationId ? next.station : next.framedOn;
       out.push(h("h2", {}, `Ticket ${next.ticket}${next.pupilId ? ` · ${pupilLabel(next.pupilId, next.pupilName)}` : ""}`),
@@ -292,7 +303,7 @@ export function openStation(session: Session, onSignOut: () => void, opts: { sta
     const facts = h("ul", { class: "st-facts" },
       h("li", {}, `Material: ${material}`),
       ...(size ? [h("li", {}, `Size: ${Math.round(size.w * 10) / 10} × ${Math.round(size.h * 10) / 10} mm`)] : []),
-      ...(next.estimatedS ? [h("li", {}, `About ${describeDuration(next.estimatedS)} to cut`)] : []),
+      ...(cutTime ? [h("li", { class: "st-time" }, "Estimated cutting time: ", h("b", {}, cutTime))] : []),
       ...(job?.origin.mode === "current-position" ? [h("li", {}, `Placed at the laser head (${job.origin.anchor.replace("-", " ")}). Move the head to that spot on your material before you Frame.`)] : []),
       ...(job?.warnings ?? []).map((w) => h("li", { class: "st-warn" }, w)));
     info.append(facts);
@@ -321,7 +332,8 @@ export function openStation(session: Session, onSignOut: () => void, opts: { sta
       button(step.framed ? "Frame again" : "Frame", () => void guard(async () => { await frameJob(session, next.jobId!, stationId, skip(next)); say("The laser is tracing the outline (laser off). Check it sits on your material."); }), step.canFrame && !busy ? "" : "disabled")));
     out.push(h("label", { class: "st-confirm" }, check, ` I have loaded ${material}`));
     out.push(h("div", { class: "st-actions" },
-      button("Start cutting", () => void guard(async () => { await assignJob(session, next.jobId!, stationId, true, skip(next)); confirmed = false; lastJob = null; }), step.canStart && !busy ? "go" : "disabled")));
+      button("Start cutting", () => void guard(async () => { await assignJob(session, next.jobId!, stationId, true, skip(next)); confirmed = false; lastJob = null; }), step.canStart && !busy ? "go" : "disabled"),
+      ...(cutTime ? [h("span", { class: "st-time" }, `Takes ${cutTime}`)] : [])));
     out.push(h("div", { class: "st-actions" },
       button("Not ready: let the next person go", () => void guard(async () => { await deferJob(session, next.jobId!); picked = null; }), "link"),
       button("Reject with a note…", () => void rejectWithNote(next), "danger")));
@@ -333,6 +345,15 @@ export function openStation(session: Session, onSignOut: () => void, opts: { sta
   const stop = poller(refresh);
   (root as HTMLElement & { _stop?: () => void })._stop = () => { stop(); stopAlign(); if (cam) URL.revokeObjectURL(cam); };
   render();
+}
+
+/** The Admin site's menu, on the Station pages too, for the staff who have one (a laser PC's station token has none). Each entry
+ * opens that Admin page; "Station pages" is shown as the page you are on. */
+export function adminMenu(session: Session): HTMLElement | null {
+  const items = navFor(session.role, session.features ?? session.plan);
+  if (!items.length) return null;
+  return h("nav", { class: "st-nav", "aria-label": "Admin pages" },
+    ...items.map((n) => h("a", { class: n.key === "stationpages" ? "btnlink on" : "btnlink", href: adminHref(n.key) }, n.title)));
 }
 
 /** A technician chooses which laser's Station page to open. */
@@ -348,8 +369,9 @@ export function openStationPicker(session: Session, onPick: (stationId: string) 
     } catch (e) { list.replaceChildren(h("p", { class: "st-error", role: "alert" }, msg(e))); }
   };
   void draw();
+  const menu = adminMenu(session);
   root.replaceChildren(h("header", { class: "st-head" }, h("strong", {}, "Kerf"), h("span", {}, "Station pages"), h("span", { class: "spacer" }),
-    ...(session.role === "admin" || session.role === "technician" ? [h("a", { class: "btnlink", href: "/admin/" }, "Admin site")] : []), button("Sign out", onSignOut)), h("div", { class: "st-main" }, list));
+    button("Sign out", onSignOut)), ...(menu ? [menu] : []), h("div", { class: "st-main" }, list));
 }
 
 export function closeStation(): void {

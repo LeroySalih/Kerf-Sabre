@@ -33,7 +33,10 @@ def test_preview_fills_each_school_once(settings: Settings):
         entries = _queue(c, teacher)
         assert len(entries) == demo_queue.QUEUED
         assert all(e["estimatedS"] and e["pupilName"].endswith("(demo)") for e in entries)
-        assert sum(1 for e in entries if e["station"]) == 1  # one file kept for one laser
+        assert sum(1 for e in entries if e["station"]) == 1
+        # every demo pupil is in a group, so the queue's group filter has groups to offer
+        assert all(e["pupilGroups"] for e in entries)
+        assert {g["code"] for e in entries for g in e["pupilGroups"]} == set(demo_queue.GROUPS)  # one file kept for one laser
         with db.session() as s:
             waiting_approval = s.scalars(select(Job).where(Job.status == "submitted")).all()
             assert len(waiting_approval) == len(demo_queue.DESIGNS) - demo_queue.QUEUED
@@ -48,6 +51,7 @@ def test_preview_fills_each_school_once(settings: Settings):
         theirs = _queue(c, other)
         assert len(theirs) == demo_queue.QUEUED
         assert not {e["jobId"] for e in theirs} & {e["jobId"] for e in entries}
+        assert {g["code"] for e in theirs for g in e["pupilGroups"]} == {f"{c}-westfield-high" for c in demo_queue.GROUPS}
 
 
 def test_refilled_once_the_demo_files_are_gone(settings: Settings):
@@ -59,3 +63,20 @@ def test_refilled_once_the_demo_files_are_gone(settings: Settings):
             for j in s.scalars(select(Job)):
                 j.status = "done"
         assert demo_queue.fill(db, cfg) == {"main": len(demo_queue.DESIGNS)}
+
+
+def test_files_from_an_earlier_start_get_their_groups(settings: Settings):
+    """The first preview start made demo files before demo groups existed; the next start puts those pupils in groups."""
+    from kerf_server.models import GroupMember, Pupil, SchoolClass
+
+    cfg = replace_settings(settings, demo_queue=True)
+    app = create_app(cfg)
+    with TestClient(app):
+        db = app.state.db
+        with db.session() as s:
+            for model in (GroupMember, Pupil, SchoolClass):
+                for row in s.scalars(select(model)):
+                    s.delete(row)
+        assert demo_queue.fill(db, cfg) == {"main": 0}  # demo files still wait, so none are added
+        with db.session() as s:
+            assert len(list(s.scalars(select(GroupMember)))) == len(demo_queue.PUPILS) + 1

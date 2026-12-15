@@ -22,7 +22,7 @@ from . import services_presets as sp
 from . import services_queue as queue
 from .config import Settings
 from .db import Database, utcnow
-from .models import Job, MachineRow, Person, School
+from .models import GroupMember, Job, MachineRow, Person, Pupil, School, SchoolClass
 
 log = logging.getLogger("kerf.demo")
 
@@ -70,8 +70,39 @@ DESIGNS: tuple[tuple[str, list[dict[str, Any]]], ...] = (
     ("Bookmark", [_rect("o1", 20, 20, 40, 150), _circle("o2", 40, 155, 4), _rect("o3", 25, 30, 30, 100, "score")]),
     ("Clock face", [_circle("o1", 110, 110, 90), _circle("o2", 110, 110, 4)] + [_circle(f"t{i}", 110 + 75 * math.cos(i * math.pi / 6), 110 + 75 * math.sin(i * math.pi / 6), 3, "score") for i in range(12)]),
 )
+#: Made-up groups the demo pupils are in (pupil n is in GROUPS[n % 3]; the first pupil is in two), so the queue's group filter
+#: has something to show. A code already used by another school gets the school's id added (class codes are unique server-wide).
+GROUPS = ("Y7-DEMO", "Y8-DEMO", "Y9-DEMO")
 #: How many of DESIGNS go straight into the queue; the rest wait for a teacher's approval.
 QUEUED = 6
+
+
+def _group_code(s: Session, school: str, code: str) -> str:
+    row = s.get(SchoolClass, code)
+    if row is None or row.school_id == school:
+        return code
+    return f"{code}-{school}"[:32]
+
+
+def _demo_groups(s: Session, school: str) -> None:
+    """Put the demo pupils in made-up groups (Kerf's own groups, with a pupil row that cannot sign in). Safe to run again."""
+    codes = []
+    for code in GROUPS:
+        code = _group_code(s, school, code)
+        if s.get(SchoolClass, code) is None:
+            s.add(SchoolClass(code=code, school_id=school, require_approval=True, archived=False, source="manual", laser=True))
+        codes.append(code)
+    s.flush()
+    for n in range(len(PUPILS)):
+        pid = pupil_id(n, school)
+        mine = [codes[n % len(codes)]] + ([codes[1]] if n == 0 else [])
+        if s.get(Pupil, pid) is None:
+            s.add(Pupil(pupil_id=pid, class_code=mine[0], pin_hash="!demo (no sign-in)"))
+            s.flush()
+        for code in mine:
+            if s.get(GroupMember, (code, pid)) is None:
+                s.add(GroupMember(class_code=code, pupil_id=pid))
+    s.flush()
 
 
 def _has_waiting_demo(s: Session, school: str) -> bool:
@@ -104,6 +135,7 @@ def _preset(s: Session, school: str) -> str | None:
 
 def fill_school(s: Session, cfg: Settings, school: str) -> int:
     """Give one school a fresh set of demo files unless its queue already holds one. Returns how many were added."""
+    _demo_groups(s, school)  # also for demo files an earlier start made before the groups existed
     if _has_waiting_demo(s, school):
         return 0
     _demo_lasers(s, cfg, school)

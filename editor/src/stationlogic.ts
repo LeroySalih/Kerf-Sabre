@@ -79,6 +79,12 @@ export function previewSvg(objects: JobObject[], size = 220): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="${r(-pad)} ${r(-pad)} ${r(w + 2 * pad)} ${r(h + 2 * pad)}" role="img" aria-label="Outline of the job, ${r(w)} by ${r(h)} millimetres">${box}${lines.join("")}</svg>`;
 }
 
+/** The jobs the Station page must load: the one on show and, while cutting, the one on the laser (its design is shown
+ *  beside the camera picture). Each once, and not ones already loaded. */
+export function jobsToLoad(ids: (string | null | undefined)[], loaded: { has(id: string): boolean }): string[] {
+  return [...new Set(ids.filter((id): id is string => !!id && !loaded.has(id)))];
+}
+
 export const sizeOf = (objects: JobObject[]): { w: number; h: number } | null => {
   const pts = fromJobObjects(objects).filter((sh) => sh.layer !== "ignore").flatMap((sh) => flatten(transformPath(sh.path, sh.matrix), 0.2));
   if (!pts.length) return null;

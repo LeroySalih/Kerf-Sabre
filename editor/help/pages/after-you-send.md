@@ -28,7 +28,7 @@ The laser's computer shows the **Station page**: the queue, the next file and it
 2. If the laser has a camera, press **Line up on the camera picture**, drag the outline onto the material, then **Confirm position**.
 3. Press **Frame**: the laser head traces round the outside of the design with the laser off, so you can see it fits on the material.
 4. Tick **I have loaded** *the material*.
-5. Press **Start cutting**. Stay with the laser while it cuts. **Pause** and **Stop** are on the screen.
+5. Press **Start cutting**. Stay with the laser while it cuts. **Pause** and **Stop** are on the screen. If the laser has a camera, your design is shown beside the camera picture, so you can compare what is being cut with what you drew.
 
 If you are not ready when your turn comes, **Not ready: let the next person go** lets the next file go first.
 

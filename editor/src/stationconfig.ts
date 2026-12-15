@@ -25,6 +25,21 @@ export function agentCommand(base: string, p: Pick<CutterPackage, "token" | "sta
   return cutterCommand(base, p.token, p.station, p.kind, p.kind === "creality-falcon" ? "windows" : shellFor(platform));
 }
 
+/** Small line icons for the panel's buttons (kept here, not in icons.ts, which is the design palette's set). */
+export const PANEL_ICONS = {
+  copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5.5A1.5 1.5 0 0 0 14.5 4h-9A1.5 1.5 0 0 0 4 5.5v9A1.5 1.5 0 0 0 5.5 16H8"/>',
+  pencil: '<path d="M4 20l1-4.2L16.3 4.5a1.8 1.8 0 0 1 2.5 0l.7.7a1.8 1.8 0 0 1 0 2.5L8.2 19z"/><path d="M14.5 6.3l3.2 3.2"/>',
+  trash: '<path d="M4 7h16M10 4h4M6 7l1 13h10l1-13"/><path d="M10 11v6M14 11v6"/>',
+} as const;
+/** An icon-only button: the label is its tooltip and what a screen reader says. */
+function iconBtn(icon: keyof typeof PANEL_ICONS, label: string, fn: () => void, cls = ""): HTMLButtonElement {
+  const b = btn("", fn, `st-icon ${cls}`.trim());
+  b.title = label;
+  b.setAttribute("aria-label", label);
+  b.innerHTML = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${PANEL_ICONS[icon]}</svg>`;
+  return b;
+}
+
 const KIND_KEY = (station: string) => `kerf.cutterKind.${station}`;
 /** The Cutter last chosen for this laser on this browser (Practice until someone picks the Creality Falcon). */
 export function rememberedKind(station: string, store: Pick<Storage, "getItem"> | null = safeStorage()): CutterKind {
@@ -53,7 +68,7 @@ export async function stationForm(s: Session, cur?: Record<string, unknown>): Pr
  * The panel. It is built once and kept across the Station page's 2-second redraws (so a half-typed address or an open
  * list is not lost); `update` refreshes the status line. `onDeleted` leaves the page once the laser is gone.
  */
-export function stationConfigPanel(s: Session, station: string, onDeleted: () => void): { el: HTMLElement; update: (st: StationInfo | undefined) => void } {
+export function stationConfigPanel(s: Session, station: string, onDeleted: () => void): { el: HTMLElement; update: (st: StationInfo | undefined, listed?: boolean) => void } {
   const rights = configRights(s.role);
   const box = el("details", { class: "st-card st-config" });
   try { box.open = localStorage.getItem("kerf.stationConfig.open") !== "0"; } catch { box.open = true; }
@@ -80,7 +95,7 @@ export function stationConfigPanel(s: Session, station: string, onDeleted: () =>
     }).catch(() => { /* the button says what is wrong */ });
   }
 
-  const copy = btn("Copy the command to run the Cutter", () => void (async () => {
+  const copy = iconBtn("copy", "Copy the command to run the Cutter", () => void (async () => {
     copy.disabled = true;
     try {
       const p = await makeCutterPackage(s, station, kind.value as CutterKind);
@@ -104,23 +119,27 @@ export function stationConfigPanel(s: Session, station: string, onDeleted: () =>
     copy.disabled = false;
   })(), "on");
 
-  const edit = btn("Edit station", () => void (async () => {
+  const edit = iconBtn("pencil", "Edit station", () => void (async () => {
     let cur;
     try { cur = await getMachineDoc(s, station); } catch (e) { await infoDialog("That didn't work", [msg(e)]); return; }
     if (await stationForm(s, cur)) loadMachine();
   })());
-  const del = btn("Delete station", () => void (async () => {
+  const del = iconBtn("trash", "Delete station", () => void (async () => {
     if (!confirm(`Delete ${station}? Its camera calibration and its Cutter tokens are removed too. This cannot be undone.`)) return;
     try { await deleteMachine(s, station); onDeleted(); } catch (e) { await infoDialog("That didn't work", [msg(e)]); }
   })(), "danger");
 
+  const tools = [...(rights.edit ? [edit] : []), ...(rights.remove ? [del] : [])];
   box.append(summary, status,
     ...(rights.cutter
-      ? [el("div", { class: "st-cfg-row" }, el("label", {}, "Cutter ", kind), el("label", {}, "Server address ", url), copy), out]
-      : [el("p", { class: "hint" }, "Only a school admin can choose the Cutter and copy the command that starts it.")]),
-    ...(rights.edit || rights.remove ? [el("div", { class: "st-cfg-row" }, ...(rights.edit ? [edit] : []), ...(rights.remove ? [del] : []))] : []));
+      ? [el("div", { class: "st-cfg-row" }, el("label", {}, "Cutter ", kind), el("label", {}, "Server address ", url), copy, ...tools), out]
+      : [el("p", { class: "hint" }, "Only a school admin can choose the Cutter and copy the command that starts it."), ...(tools.length ? [el("div", { class: "st-cfg-row" }, ...tools)] : [])]));
 
-  const update = (st: StationInfo | undefined) => {
+  const update = (st: StationInfo | undefined, listed = true) => {
+    if (!listed) { // deleted (or replaced) since this page opened: say so instead of offering to set it up
+      status.replaceChildren(el("span", { class: "st-error" }, `There is no station called ${station} any more. Choose another station.`));
+      return;
+    }
     const bits = [machine?.name, machine ? `${machine.bed.widthMm} x ${machine.bed.heightMm} mm bed` : "",
       st?.online ? `Cutter ${st.cutterVersion ?? "?"}` : `Cutter last seen ${st?.lastSeen ? new Date(st.lastSeen).toLocaleString() : "never"}`];
     status.replaceChildren(el("span", {}, bits.filter(Boolean).join(" · ")), " ",

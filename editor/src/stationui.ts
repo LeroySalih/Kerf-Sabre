@@ -72,6 +72,7 @@ export function openStation(session: Session, onSignOut: () => void, opts: { sta
   let picked: string | null = null;
   let aligning: { jobId: string; view: AlignView } | null = null;
   let data: { queue: QueueEntry[]; station?: StationInfo; failed: boolean } = { queue: [], failed: false };
+  let listedOnce = false; // the station list has been read at least once (until then, a missing station is not news)
   const qbar: FilterBar = filterBar(() => render(), `kerf.station.filter.${stationId}`);
   // the queue list is kept across the 2-second redraws so its scroll position stays put; it fills the window and scrolls inside
   const qscroll = h("div");
@@ -92,6 +93,7 @@ export function openStation(session: Session, onSignOut: () => void, opts: { sta
     try {
       const [q, stations] = await Promise.all([listQueue(session, stationId), listStations(session)]);
       data = { queue: q, station: stations.find((x) => x.id === stationId), failed: false };
+      listedOnce = true;
     } catch (e) {
       if (e instanceof ServerError && e.status === 401) { onSignOut(); return; }
       data = { ...data, failed: true };
@@ -163,7 +165,7 @@ export function openStation(session: Session, onSignOut: () => void, opts: { sta
     else panel.append(...readyPanel(next, st));
     if (notice) panel.append(h("p", { class: noticeKind === "error" ? "st-error" : "st-note", role: "alert" }, notice));
     main.append(panel);
-    config?.update(st);
+    config?.update(st, !listedOnce || data.failed || !!st);
     root.replaceChildren(head, ...(menu ? [menu] : []), ...(config ? [config.el] : []), main);
     qbar.attach(qsec, qsec.children[1] ?? null, was); // the filter sits under the heading and keeps its focus across refreshes
     qfit.fit();

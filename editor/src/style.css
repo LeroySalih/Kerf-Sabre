@@ -220,6 +220,7 @@ span.st-time { margin-left: 10px; color: #333; }
 .st-cfg-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 8px 0; }
 .st-cfg-row select, .st-cfg-row input { font-size: 15px; padding: 6px 8px; height: auto; }
 .st-config button { font-size: 15px; padding: 6px 14px; height: auto; line-height: 1.3; }
+.st-config button.st-icon { padding: 6px 9px; display: inline-flex; align-items: center; justify-content: center; }
 .st-cfg-cmd { flex: 1; height: auto; min-width: 24em; font-family: ui-monospace, monospace; font-size: 13px; padding: 6px 8px; }
 .st-ok { color: #166534; font-weight: 600; }
 .st-note { color: #1d4ed8; }

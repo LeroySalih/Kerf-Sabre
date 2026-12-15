@@ -242,8 +242,10 @@ const queue: Page = {
 };
 
 const PROCESSED = "done,failed,cancelled";
+/** Only the latest processed files are shown: the list is for "what just happened", and a long one was slow to load. */
+const PROCESSED_SHOWN = 30;
 
-/** Files that have left the queue: cut, failed, cancelled or rejected (newest first). Any of them can go back to the end of the queue. */
+/** Files that have left the queue: cut, failed, cancelled or rejected (the most recently processed first, the latest 30 only). Any of them can go back to the end of the queue. */
 function mountProcessed(host: HTMLElement, s: Session): () => void {
   let jobs: JobSummary[] = [];
   let materials: Preset[] = [];
@@ -264,11 +266,11 @@ function mountProcessed(host: HTMLElement, s: Session): () => void {
       cell(mat(j.preset.id)),
       cell(el("span", { class: `ad-tag ${j.status === "done" ? "ok" : "warn"}` }, STATUS_TEXT[j.status] ?? j.status), ...(j.statusReason ? [el("div", { class: "hint" }, j.statusReason)] : [])),
       actions(btn("Back to the queue", () => { if (confirm("Put this file back at the end of the queue?")) void attempt(() => requeueJob(s, j.id), redraw); }))))),
-      el("p", { class: "hint" }, "The newest 200. A file put back gets a new ticket at the end of the queue, already approved."));
+      el("p", { class: "hint" }, `The ${PROCESSED_SHOWN} most recently processed files. A file put back gets a new ticket at the end of the queue, already approved.`));
     fill.fit();
   }
   const draw = async (): Promise<void> => {
-    [jobs, materials] = await Promise.all([listJobsByStatus(s, PROCESSED, undefined, 200), listPresets(s)]);
+    [jobs, materials] = await Promise.all([listJobsByStatus(s, PROCESSED, undefined, PROCESSED_SHOWN), listPresets(s)]);
     show();
   };
   const stop = refreshing(body, draw, 10000);

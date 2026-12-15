@@ -373,3 +373,16 @@ class TestMaterialsAndProcessedFiles:
         assert [e["jobId"] for e in q] == [b, a] and q[1]["ticket"] == 3
         assert client.post(f"{API}/jobs/{b}/requeue", headers=t).status_code == 409  # still waiting
         assert client.post(f"{API}/jobs/{a}/requeue", headers=auth(tokens["pupil"])).status_code == 403
+
+    def test_processed_files_come_most_recently_processed_first_and_the_limit_keeps_the_latest(self, client, tokens):
+        import time
+
+        t = auth(tokens["teacher"])
+        a, b, c = approved_job(client, tokens), approved_job(client, tokens), approved_job(client, tokens)
+        for j in (c, a, b):  # processed in a different order from the one they were sent in
+            client.post(f"{API}/jobs/{j}/reject", json={"reason": "no"}, headers=t)
+            time.sleep(0.01)
+        done = client.get(f"{API}/jobs?status=done,failed,cancelled&limit=2", headers=t).json()
+        assert [j["id"] for j in done] == [b, a]
+        # other lists still come newest sent first
+        assert [j["id"] for j in client.get(f"{API}/jobs?status=cancelled,approved", headers=t).json()] == [c, b, a]

@@ -3,7 +3,7 @@ pages can be seen without pupils sending real work. Turned on with KERF_DEMO_QUE
 the live server.
 
 A school whose queue holds no waiting demo file is given a fresh set: files waiting in the queue (one kept for a single laser)
-and files waiting for a teacher's approval. A school with no laser gets one practice station, "Station 1", so the files can be sized, timed and cut with the practice Cutter.
+and files waiting for a teacher's approval. A school with no laser gets two demo lasers, so the files can be sized and timed.
 The pupils are made-up IDs (`demo…`) with made-up names marked "(demo)"; no real pupil's name or work is used.
 """
 from __future__ import annotations
@@ -79,32 +79,18 @@ def _has_waiting_demo(s: Session, school: str) -> bool:
                                          Job.status.in_(("submitted", "approved", "assigned", "running"))).limit(1)) is not None
 
 
-def station_id(school: str) -> str:
-    return f"{school}-station-1"[:64]
-
-
-def _demo_station(s: Session, cfg: Settings, school: str) -> None:
-    """One practice station, "Station 1", for a school with no laser (copied from shared/machine-profiles), so its files can be
-    checked, timed and cut with the practice Cutter (Admin site, Lasers, Download the practice Cutter). The two "Demo laser"
-    stations an earlier preview made are replaced by it: files kept for them move to Station 1."""
-    sid = station_id(school)
-    old = [m for m in s.scalars(select(MachineRow).where(MachineRow.school_id == school)) if m.id.startswith(f"{school}-demo-")]
-    if s.get(MachineRow, sid) is None and (old or not sp.list_machines(s, school)):
-        profiles = sorted(Path(cfg.shared_dir, "machine-profiles").glob("*.json"))
-        if profiles:
-            m = json.loads(profiles[0].read_text())
-            m["id"], m["name"] = sid, "Station 1"
-            s.add(MachineRow(id=sid, school_id=school, data=m))
-            s.flush()
-    if s.get(MachineRow, sid) is None:
+def _demo_lasers(s: Session, cfg: Settings, school: str) -> None:
+    """Two demo lasers for a school with none (copied from shared/machine-profiles), so its files can be checked and timed."""
+    if sp.list_machines(s, school):
         return
-    for row in old:
-        for j in s.scalars(select(Job).where(Job.school_id == school, Job.station == row.id)):
-            j.station = sid
-        if j_on := s.scalar(select(Job.id).where(Job.framed_station == row.id).limit(1)):
-            log.info("demo queue: school=%s keeps %s (file %s was framed on it)", school, row.id, j_on)
+    profiles = sorted(Path(cfg.shared_dir, "machine-profiles").glob("*.json"))[:2]
+    for n, f in enumerate(profiles, 1):
+        m = json.loads(f.read_text())
+        mid = f"{school}-demo-{n}"[:64]
+        if s.get(MachineRow, mid) is not None:
             continue
-        sp.delete_machine(s, school, row.id)
+        m["id"], m["name"] = mid, f"Demo laser {n}"
+        s.add(MachineRow(id=mid, school_id=school, data=m))
     s.flush()
 
 
@@ -118,9 +104,9 @@ def _preset(s: Session, school: str) -> str | None:
 
 def fill_school(s: Session, cfg: Settings, school: str) -> int:
     """Give one school a fresh set of demo files unless its queue already holds one. Returns how many were added."""
-    _demo_station(s, cfg, school)
     if _has_waiting_demo(s, school):
         return 0
+    _demo_lasers(s, cfg, school)
     machines = sp.list_machines(s, school)
     preset = _preset(s, school)
     if not machines or preset is None:

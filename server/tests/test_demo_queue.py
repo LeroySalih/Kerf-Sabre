@@ -80,3 +80,33 @@ def test_files_from_an_earlier_start_get_their_groups(settings: Settings):
         assert demo_queue.fill(db, cfg) == {"main": 0}  # demo files still wait, so none are added
         with db.session() as s:
             assert len(list(s.scalars(select(GroupMember)))) == len(demo_queue.PUPILS) + 1
+
+
+def test_the_station_1_swap_is_undone(settings: Settings):
+    """A preview start with f10ce56 swapped the demo lasers for one Station 1; the next start brings the two demo lasers back."""
+    cfg = replace_settings(settings, demo_queue=True)
+    app = create_app(cfg)
+    with TestClient(app):
+        db = app.state.db
+        with db.session() as s:
+            create_school(s, "westfield-high")
+            s.add(MachineRow(id="westfield-high-station-1", school_id="westfield-high", data={"id": "westfield-high-station-1", "name": "Station 1"}))
+            s.add(Job(id="job-old", pupil_id="demo1-westfield-high", school_id="westfield-high", status="approved", preset_id="mdf-3mm",
+                      preset_version=1, station="westfield-high-station-1", origin={"mode": "absolute"}, objects=[]))
+        demo_queue.fill(db, cfg, "westfield-high")
+        with db.session() as s:
+            assert [m.id for m in s.scalars(select(MachineRow).where(MachineRow.school_id == "westfield-high"))] == ["westfield-high-demo-1", "westfield-high-demo-2"]
+            assert s.get(Job, "job-old").station == "westfield-high-demo-1"
+
+
+def test_a_school_s_own_station_1_is_left_alone(settings: Settings):
+    cfg = replace_settings(settings, demo_queue=True)
+    app = create_app(cfg)
+    with TestClient(app):
+        db = app.state.db
+        with db.session() as s:
+            create_school(s, "westfield-high")
+            s.add(MachineRow(id="westfield-high-station-1", school_id="westfield-high", data={"id": "westfield-high-station-1", "name": "Front laser"}))
+        demo_queue.fill(db, cfg, "westfield-high")
+        with db.session() as s:
+            assert [m.id for m in s.scalars(select(MachineRow).where(MachineRow.school_id == "westfield-high"))] == ["westfield-high-station-1"]

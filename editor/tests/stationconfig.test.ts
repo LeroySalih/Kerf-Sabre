@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { agentCommand, configRights, rememberedKind, shellFor } from "../src/stationconfig";
+import { PANEL_ICONS, agentCommand, configRights, rememberedKind, shellFor } from "../src/stationconfig";
+import { readFileSync } from "node:fs";
 
 describe("station configuration panel", () => {
   it("shows to staff only; the Cutter command and delete are for school admins", () => {
@@ -27,5 +28,13 @@ describe("station configuration panel", () => {
     expect(rememberedKind("station-2", store(null))).toBe("practice");
     expect(rememberedKind("station-2", store("nonsense"))).toBe("practice");
     expect(rememberedKind("station-2", null)).toBe("practice");
+  });
+  it("Copy, Edit and Delete are icon buttons (copy, pencil, trash) on the Cutter's row, each named for screen readers", () => {
+    expect(Object.keys(PANEL_ICONS).sort()).toEqual(["copy", "pencil", "trash"]);
+    const src = readFileSync(new URL("../src/stationconfig.ts", import.meta.url), "utf8");
+    expect(src).toContain('iconBtn("copy", "Copy the command to run the Cutter"');
+    expect(src).toContain('iconBtn("pencil", "Edit station"');
+    expect(src).toContain('iconBtn("trash", "Delete station"');
+    expect(src).toMatch(/"Server address ", url\), copy, \.\.\.tools\)/);
   });
 });

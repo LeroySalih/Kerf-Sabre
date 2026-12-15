@@ -111,8 +111,14 @@ def _has_waiting_demo(s: Session, school: str) -> bool:
 
 
 def _demo_lasers(s: Session, cfg: Settings, school: str) -> None:
-    """Two demo lasers for a school with none (copied from shared/machine-profiles), so its files can be checked and timed."""
-    if sp.list_machines(s, school):
+    """Two demo lasers for a school with none (copied from shared/machine-profiles), so its files can be checked and timed.
+    A short-lived version (f10ce56, reverted) swapped them for one "Station 1" (`<school>-station-1`); that swap is undone here:
+    the demo lasers come back, files kept for Station 1 move to Demo laser 1, and Station 1 goes (unless a file is framed on it
+    or being cut there)."""
+    swapped = s.get(MachineRow, f"{school}-station-1"[:64])
+    if swapped is not None and (swapped.school_id != school or (swapped.data or {}).get("name") != "Station 1"):
+        swapped = None
+    if sp.list_machines(s, school) and swapped is None:
         return
     profiles = sorted(Path(cfg.shared_dir, "machine-profiles").glob("*.json"))[:2]
     for n, f in enumerate(profiles, 1):
@@ -123,6 +129,19 @@ def _demo_lasers(s: Session, cfg: Settings, school: str) -> None:
         m["id"], m["name"] = mid, f"Demo laser {n}"
         s.add(MachineRow(id=mid, school_id=school, data=m))
     s.flush()
+    if swapped is not None and s.get(MachineRow, f"{school}-demo-1"[:64]) is not None:
+        demo1 = f"{school}-demo-1"[:64]
+        for j in s.scalars(select(Job).where(Job.school_id == school, Job.station == swapped.id, Job.status.in_(("draft", "submitted", "approved")))):
+            j.station = demo1
+        framed = s.scalar(select(Job.id).where(Job.framed_station == swapped.id, Job.status == "approved").limit(1))
+        if framed:
+            log.info("demo queue: school=%s keeps %s (file %s is framed on it)", school, swapped.id, framed)
+            return
+        try:
+            with s.begin_nested():
+                sp.delete_machine(s, school, swapped.id)
+        except Exception as exc:
+            log.info("demo queue: school=%s keeps %s: %s", school, swapped.id, getattr(exc, "message", exc))
 
 
 def _preset(s: Session, school: str) -> str | None:
@@ -136,9 +155,9 @@ def _preset(s: Session, school: str) -> str | None:
 def fill_school(s: Session, cfg: Settings, school: str) -> int:
     """Give one school a fresh set of demo files unless its queue already holds one. Returns how many were added."""
     _demo_groups(s, school)  # also for demo files an earlier start made before the groups existed
+    _demo_lasers(s, cfg, school)  # also undoes the Station 1 swap while demo files wait
     if _has_waiting_demo(s, school):
         return 0
-    _demo_lasers(s, cfg, school)
     machines = sp.list_machines(s, school)
     preset = _preset(s, school)
     if not machines or preset is None:

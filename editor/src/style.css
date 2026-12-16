@@ -184,6 +184,13 @@ a.btnlink:hover { background: #eef0f3; }
 .st-qlist li.pickable:hover { background: #f3f4f6; }
 .st-qlist li.pickable:focus-visible { outline: 2px solid #2563eb; outline-offset: 1px; }
 .st-qlist li.picked { box-shadow: inset 4px 0 0 #2563eb; background: #eff6ff; }
+.st-processed { margin: 0 20px 20px; }
+.st-ptable { width: 100%; border-collapse: collapse; font-size: 14px; }
+.st-ptable th, .st-ptable td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.st-ptable th { font-weight: 600; color: #4b5563; }
+.st-ptable .tag { display: inline-block; padding: 0 8px; border-radius: 999px; font-size: 12px; background: #e5e7eb; }
+.st-ptable .tag.ok { background: #dcfce7; color: #166534; }
+.st-ptable .tag.warn { background: #fef3c7; color: #92400e; }
 .st-qlist .tag { display: inline-block; padding: 0 8px; border-radius: 999px; background: #e5e7eb; font-size: 12px; margin-left: 4px; }
 .st-info { display: flex; gap: 18px; flex-wrap: wrap; align-items: flex-start; }
 .st-preview { background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 6px; }
@@ -317,7 +324,7 @@ td.cell.st-todo { background: #f9fafb; }
 /* Find a pupil's files: the filter bar over the queue, waiting and processed files, and the Station queue (queuefilter.ts) */
 .qf-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 0 10px; }
 .qf-bar .qf-text { flex: 1 1 220px; min-width: 160px; max-width: 360px; padding: 5px 8px; }
-.qf-bar .qf-group { max-width: 240px; padding: 4px 6px; }
+.qf-bar .qf-group, .qf-bar .qf-station { max-width: 240px; padding: 4px 6px; }
 .qf-bar .qf-count { white-space: nowrap; }
 
 /* Queue page (Admin site): one row per file, the pupil's name large, tick boxes for acting on several (mountQueue) */

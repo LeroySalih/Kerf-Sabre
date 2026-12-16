@@ -7,7 +7,7 @@ import type { Calibration } from "./alignlogic";
 import { confirmDialog, infoDialog, openDialog } from "./dialog";
 import { describeDuplicates } from "./dedupe";
 import { dedupeJob, openPathsOf } from "./stationfix";
-import { fillWindow } from "./dom";
+import { fillWindow, shortDate } from "./dom";
 import { adminHref, navFor } from "./admin/navlist";
 import { findPreset, presetLabel, setPresets, type Preset } from "./presets";
 import {
@@ -15,7 +15,7 @@ import {
   listJobsByStatus, listQueue, listStations, moveInQueue, rejectJob,
   type JobSummary, type QueueEntry, type Session, type StationInfo,
 } from "./server";
-import { applyFilter, filterBar, type FilterBar } from "./queuefilter";
+import { applyFilter, filterBar, type FilterBar, type Focus } from "./queuefilter";
 import { bulkText, prune, runEach, toggleAll } from "./queueselect";
 import { configRights, stationConfigPanel, stationForm } from "./stationconfig";
 import { cutTimeEstimate, formatClock, jobSettings, jobsToLoad, previewSvg, progressPct, remainingText, sizeOf, sizeText, stepState } from "./stationlogic";
@@ -83,6 +83,8 @@ export function openStation(session: Session, onSignOut: () => void, opts: { sta
   const qfit = fillWindow(qscroll, 36, 200);
   // staff see the station's configuration above the pupils' part of the page; it is built once so typing in it survives the redraws
   const config = configRights(session.role).show ? stationConfigPanel(session, stationId, () => (opts.onOtherStation ? opts.onOtherStation() : onSignOut())) : null;
+  // the files every laser has processed lately, under the queue; it refreshes itself and is moved into each redraw
+  const processed = processedPanel(session);
 
   const say = (t: string, kind: "info" | "error" = "info") => { notice = t; noticeKind = kind; render(); };
   const guard = async (fn: () => Promise<unknown>) => {
@@ -163,6 +165,7 @@ export function openStation(session: Session, onSignOut: () => void, opts: { sta
       button("Sign out", onSignOut));
     const menu = adminMenu(session);
     const was = qbar.capture();
+    const pwas = processed.capture();
     const main = h("div", { class: "st-main" });
     const shownQueue = applyFilter(data.queue, qbar.get());
     qbar.update(data.queue, shownQueue.length, data.queue.length);
@@ -178,7 +181,8 @@ export function openStation(session: Session, onSignOut: () => void, opts: { sta
     if (notice) panel.append(h("p", { class: noticeKind === "error" ? "st-error" : "st-note", role: "alert" }, notice));
     main.append(panel);
     config?.update(st, !listedOnce || data.failed || !!st);
-    root.replaceChildren(head, ...(menu ? [menu] : []), ...(config ? [config.el] : []), main);
+    root.replaceChildren(head, ...(menu ? [menu] : []), ...(config ? [config.el] : []), main, processed.el);
+    processed.restore(pwas);
     qbar.attach(qsec, qsec.children[1] ?? null, was); // the filter sits under the heading and keeps its focus across refreshes
     qfit.fit();
     qscroll.scrollTop = qtop;
@@ -363,8 +367,49 @@ export function openStation(session: Session, onSignOut: () => void, opts: { sta
   }
 
   const stop = poller(refresh);
-  (root as HTMLElement & { _stop?: () => void })._stop = () => { stop(); stopAlign(); if (cam) URL.revokeObjectURL(cam); };
+  (root as HTMLElement & { _stop?: () => void })._stop = () => { stop(); processed.stop(); stopAlign(); if (cam) URL.revokeObjectURL(cam); };
   render();
+}
+
+/** Files that have left the queue (cut, failed, cancelled or rejected). */
+const PROCESSED = "done,failed,cancelled";
+/** The latest 30 only: the list is for "what just happened", and each file comes with its whole design. */
+export const PROCESSED_SHOWN = 30;
+
+/** "Processed files" on a Station page: the 30 files most recently processed on any laser, newest first, filtered by pupil
+ * name, group and laser. Built once and refreshed every 10 seconds; the Station page moves `el` into each of its redraws. */
+function processedPanel(session: Session): { el: HTMLElement; capture(): Focus; restore(was: Focus): void; stop(): void } {
+  let jobs: JobSummary[] = [];
+  let lasers: string[] = [];
+  let failed = false;
+  const bar = filterBar(() => show(), "kerf.station.processedFilter", { stations: true });
+  const body = h("div", { class: "st-plist" });
+  const el = h("section", { class: "st-card st-processed" }, h("h2", {}, "Processed files"), bar.el, body);
+  function show(): void {
+    const rows = applyFilter(jobs, bar.get());
+    bar.update(jobs, rows.length, jobs.length, lasers);
+    if (failed && !jobs.length) return void body.replaceChildren(h("p", { class: "hint" }, "Could not load the processed files. Trying again…"));
+    if (!jobs.length) return void body.replaceChildren(h("p", { class: "hint" }, "Nothing has been processed yet."));
+    const foot = h("p", { class: "hint" }, `The ${PROCESSED_SHOWN} files most recently processed on any laser. The filter looks through these.`);
+    if (!rows.length) return void body.replaceChildren(h("p", { class: "hint" }, "No processed files match the filter."), foot);
+    const head = h("tr", {}, ...["Sent", "Pupil", "Groups", "File", "Laser", "Result"].map((t) => h("th", {}, t)));
+    body.replaceChildren(h("table", { class: "st-ptable" }, h("thead", {}, head), h("tbody", {}, ...rows.map((j) => h("tr", {},
+      h("td", {}, shortDate(j.createdAt)),
+      h("td", {}, pupilLabel(j.pupilId, j.pupilName)),
+      h("td", {}, (j.pupilGroups ?? []).map((g) => g.code).join(", ")),
+      h("td", { title: j.id }, j.name || (j.ticket ? `Ticket ${j.ticket}` : j.id)),
+      h("td", {}, j.station ?? "–"),
+      h("td", {}, h("span", { class: `tag ${j.status === "done" ? "ok" : "warn"}` }, STATUS_TEXT[j.status] ?? j.status), ...(j.statusReason ? [h("div", { class: "hint" }, j.statusReason)] : [])))))), foot);
+  }
+  const stop = poller(async () => {
+    try {
+      const [js, sts] = await Promise.all([listJobsByStatus(session, PROCESSED, undefined, PROCESSED_SHOWN), listStations(session)]);
+      jobs = js; lasers = sts.map((x) => x.id); failed = false;
+    } catch { failed = true; }
+    show();
+  }, 10000);
+  show();
+  return { el, capture: () => bar.capture(), restore: (was) => bar.attach(el, body, was), stop };
 }
 
 /** The Admin site's menu, on the Station pages too, for the staff who have one (a laser PC's station token has none). Each entry

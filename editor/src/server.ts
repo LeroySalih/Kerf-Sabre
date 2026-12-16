@@ -22,7 +22,7 @@ export interface StationInfo {
   s30?: number | null; laserMode?: boolean | null; cameraAvailable?: boolean; calibrated?: boolean; lastSeen?: string | null;
   progress?: { jobId: string; line: number; totalLines: number; estimatedS?: number; actualS?: number } | null;
 }
-export interface JobSummary { name?: string | null; activityId?: string | null; pupilId?: string; pupilName?: string; /** Staff only (shared 0.2.47). */ pupilGroups?: { code: string; label?: string | null }[]; ticket?: number | null; objects: JobObject[]; dimensions?: JobDimension[]; origin: Origin; id: string; status: string; statusReason?: string; createdAt: string; preset: { id: string; version: number }; estimate?: Receipt["estimate"]; warnings?: string[]; source?: string }
+export interface JobSummary { name?: string | null; activityId?: string | null; pupilId?: string; pupilName?: string; /** Staff only (shared 0.2.47). */ pupilGroups?: { code: string; label?: string | null }[]; ticket?: number | null; objects: JobObject[]; dimensions?: JobDimension[]; origin: Origin; id: string; status: string; statusReason?: string; createdAt: string; preset: { id: string; version: number }; /** The laser it was cut on, or was meant for (null: not yet given to one). */ station?: string | null; estimate?: Receipt["estimate"]; warnings?: string[]; source?: string }
 
 export class ServerError extends Error {
   constructor(message: string, public status: number, public code: string, public details?: { path: string; message: string }[]) {

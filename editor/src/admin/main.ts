@@ -5,6 +5,7 @@ import "./admin.css";
 import { btn, el, msg } from "../dom";
 import { ServerError, request, type Session } from "../server";
 import { pagesFor, platformPages, type Ctx, type Page } from "./pages";
+import { pageFromHash } from "./navlist";
 import { showAgreementBanner } from "../agreement";
 import { cleanLinkFromAddress, endEmailSignIn, fetchUmsStart, readLinkToken, restoreEmailSignIn } from "../emailsignin";
 import { goToSignInPage, readSignInMeta, signInPageFor } from "../signinpage";
@@ -71,6 +72,8 @@ async function shell(): Promise<void> {
   if (!session) return signInView();
   const s = session;
   schoolName = "";
+  // a link from the Station page's menu is to a school page, so a site admin last on the Platform comes back to their school
+  if (pageFromHash(location.hash) && s.role !== "platform") { try { sessionStorage.setItem("kerf.admin.site", "school"); } catch { /* fine */ } }
   if ((s.role === "teacher" || s.role === "admin") && !(s.siteAdmin && (() => { try { return sessionStorage.getItem("kerf.admin.site") === "platform"; } catch { return false; } })())) {
     try { schoolName = (await request<{ name: string }>(s, "GET", "/school")).name; }
     catch (e) {
@@ -121,6 +124,8 @@ async function shell(): Promise<void> {
   root.replaceChildren(head, nav, main);
   let saved = "";
   try { saved = localStorage.getItem("kerf.admin.page") ?? ""; } catch { /* fine */ }
+  const asked = pageFromHash(location.hash); // the Station page's menu links to /admin/#<page>
+  if (asked) { if (pages.some((p) => p.key === asked)) saved = asked; history.replaceState(null, "", location.pathname + location.search); }
   if (!pages.some((p) => p.key === saved)) saved = "";
   show(pages.find((p) => p.key === saved) ?? pages[0]!);
 }

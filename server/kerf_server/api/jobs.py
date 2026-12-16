@@ -22,6 +22,9 @@ from .dxf import check_options, read_upload, run_cleanup
 
 router = APIRouter(tags=["jobs"])
 
+#: Statuses of files that have left the queue: cut, failed, or cancelled/rejected.
+_PROCESSED = {"done", "failed", "cancelled"}
+
 
 def _receipt(s: Session, j: Job) -> dict[str, Any]:
     """The receipt, with the job's place in the queue while it is waiting there."""
@@ -38,11 +41,15 @@ def list_jobs(
     who: Principal = Depends(require("pupil", "station")),
     s: Session = Depends(get_session),
 ):
-    q = select(Job).where(Job.school_id == who.school).order_by(Job.created_at.desc())
+    wanted = [x.strip() for x in status.split(",") if x.strip()] if status else []
+    # Files that have left the queue (the Admin site's Processed files) come most recently processed first, so
+    # `limit` keeps the latest ones; everything else comes newest sent first.
+    newest = Job.updated_at if wanted and set(wanted) <= _PROCESSED else Job.created_at
+    q = select(Job).where(Job.school_id == who.school).order_by(newest.desc(), Job.created_at.desc())
     if mine or not who.staff():
         q = q.where(Job.pupil_id == who.id)
-    if status:
-        q = q.where(Job.status.in_([x.strip() for x in status.split(",") if x.strip()]))
+    if wanted:
+        q = q.where(Job.status.in_(wanted))
     if station:
         q = q.where((Job.station == station) | Job.station.is_(None))
     jobs = list(s.scalars(q.limit(limit) if limit else q))

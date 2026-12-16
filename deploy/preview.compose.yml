@@ -8,6 +8,8 @@ services:
   kerf:
     image: kerf-sabre:preview
     container_name: kerf-sabre-preview
+    environment:
+      KERF_DEMO_QUEUE: "true"   # made-up files in each school's queue, so queue and Station page changes can be seen (server/kerf_server/demo_queue.py)
     networks: !override
       default:
       dino-app:

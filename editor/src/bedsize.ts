@@ -1,5 +1,6 @@
 // The bed size the pupil designs on. A pupil does not know which laser will cut their file (a teacher picks that when
-// approving it), so the Editor starts with a bed every laser can cut, offers the real laser sizes, and allows a custom size.
+// approving it), so the Editor starts with the chosen material's sheet (no bigger than every laser can cut), follows the material when it
+// changes, offers the real laser sizes that fit the sheet, and allows a custom size.
 import type { BedSize } from "./bounds";
 
 export const MIN_BED_MM = 50;
@@ -17,12 +18,28 @@ export function commonBed(beds: BedSize[]): BedSize {
 
 export interface BedChoice { value: string; label: string; bed: BedSize }
 
-/** Dropdown choices: the size every laser can cut first, then each other laser size, smallest first. */
-export function bedChoices(beds: BedSize[]): BedChoice[] {
-  const common = commonBed(beds);
-  const out: BedChoice[] = [{ value: "common", label: beds.length > 1 ? `Fits every laser (${bedText(common)})` : bedText(common), bed: common }];
+const cap = (b: BedSize, sheet: BedSize | null | undefined): BedSize =>
+  sheet ? { widthMm: Math.min(b.widthMm, sheet.widthMm), heightMm: Math.min(b.heightMm, sheet.heightMm) } : b;
+
+/** The area a pupil designs on for a material: its sheet, cut down to what every laser can cut. */
+export function sheetBed(sheet: BedSize | null | undefined, beds: BedSize[]): BedSize {
+  const b = cap(commonBed(beds), sheet);
+  const clamp = (n: number): number => Math.min(MAX_BED_MM, Math.max(MIN_BED_MM, n));
+  return { widthMm: clamp(b.widthMm), heightMm: clamp(b.heightMm) };
+}
+
+/** Dropdown choices: the material's sheet (or, if the lasers are smaller, the size every laser can cut) first, then each
+ *  other laser size that still fits on the sheet, smallest first. */
+export function bedChoices(beds: BedSize[], sheet?: BedSize | null): BedChoice[] {
+  const all = commonBed(beds);
+  const common = sheetBed(sheet, beds);
+  const label = !same(common, all) ? `Material sheet (${bedText(common)})` : beds.length > 1 ? `Fits every laser (${bedText(common)})` : bedText(common);
+  const out: BedChoice[] = [{ value: "common", label, bed: common }];
   const others: BedSize[] = [];
-  for (const b of beds) if (!same(b, common) && !others.some((o) => same(o, b))) others.push(b);
+  for (const raw of beds) {
+    const b = cap(raw, sheet);
+    if (!same(b, common) && !others.some((o) => same(o, b))) others.push(b);
+  }
   others.sort((a, b) => a.widthMm * a.heightMm - b.widthMm * b.heightMm);
   others.forEach((b, i) => out.push({ value: `laser-${i}`, label: bedText(b), bed: b }));
   return out;
@@ -31,16 +48,6 @@ export function bedChoices(beds: BedSize[]): BedChoice[] {
 export function validateBed(widthMm: number, heightMm: number): string | null {
   if (![widthMm, heightMm].every((n) => Number.isFinite(n) && n >= MIN_BED_MM && n <= MAX_BED_MM)) return `The bed must be between ${MIN_BED_MM} and ${MAX_BED_MM} mm each way.`;
   return null;
-}
-
-/** A remembered size from storage, or null if it is missing or not sensible. */
-export function parseBed(text: string | null): BedSize | null {
-  if (!text) return null;
-  try {
-    const v = JSON.parse(text) as { widthMm?: unknown; heightMm?: unknown };
-    if (typeof v.widthMm !== "number" || typeof v.heightMm !== "number" || validateBed(v.widthMm, v.heightMm)) return null;
-    return { widthMm: v.widthMm, heightMm: v.heightMm };
-  } catch { return null; }
 }
 
 /** True if the design's extent fits at least one laser's bed. */

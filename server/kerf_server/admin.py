@@ -79,6 +79,8 @@ def main(argv: list[str] | None = None) -> int:
     uc_.add_argument("--apply", action="store_true", help="make the changes (without it nothing is changed)")
     dc = sub.add_parser("drop-copies", help="delete Kerf's copies of people, names and memberships once every school is in UMS (dry run unless --apply)")
     dc.add_argument("--apply", action="store_true", help="delete (without it only the counts are printed)")
+    dq = sub.add_parser("demo-queue", help="put made-up files in each school's queue (a preview or development server only; never live)")
+    dq.add_argument("--school", help="only this school (default: every school)")
     dp = sub.add_parser("delete-person", help="delete everything Kerf holds for a UMS person_id, after UMS deleted them (dry run unless --apply)")
     dp.add_argument("person_id")
     dp.add_argument("--apply", action="store_true", help="delete (without it only the counts are printed)")
@@ -190,6 +192,11 @@ def main(argv: list[str] | None = None) -> int:
         from . import drop_copies
 
         drop_copies.run(db, apply=args.apply)
+    elif args.cmd == "demo-queue":
+        from .demo_queue import fill
+
+        for school, n in fill(db, cfg, args.school).items():
+            print(f"{school}: {n} demo file(s) added" if n else f"{school}: nothing added (it already has demo files waiting, or no laser or material)")
     elif args.cmd in ("delete-person", "delete-school"):
         from . import services_exports as ex
         from .errors import ApiError

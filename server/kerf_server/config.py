@@ -36,6 +36,8 @@ class Settings:
     #: A pupil's new send replaces their earlier files with the same name (tab name) that are still waiting (they go to the back of the queue).
     #: Files with different names (several tabs) all stay waiting. Turn off to never replace anything.
     replace_old_sends: bool = True
+    #: The preview copy only: put made-up files in every school's queue at start-up and when a school appears (demo_queue.py).
+    demo_queue: bool = False
     #: The school that DINO (planner-004) sign-ins belong to on this server; that school's admins can switch DINO off.
     sso_school: str = "main"
     #: Kerf's registrations with Google and Microsoft (set by the site admin). Empty: those methods cannot be turned on yet.
@@ -129,6 +131,7 @@ class Settings:
             editor_dist=Path(dist) if dist else None,
             cutter_zip=Path(e["KERF_CUTTER_ZIP"]) if e.get("KERF_CUTTER_ZIP") else None,
             replace_old_sends=_bool(e.get("KERF_REPLACE_OLD_SENDS"), True),
+            demo_queue=_bool(e.get("KERF_DEMO_QUEUE"), False),
             auto_approve_default=_bool(e.get("KERF_AUTO_APPROVE"), True),
             sso_school=e.get("KERF_SSO_SCHOOL", "main").strip() or "main",
             google_client_id=e.get("KERF_GOOGLE_CLIENT_ID", "").strip(),

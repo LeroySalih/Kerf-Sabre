@@ -33,7 +33,7 @@ import { closePath, deleteNode, explodePath, insertNode, joinPaths, moveNode, no
 import { loadMachineProfiles } from "./machine";
 import { describeOpen, openCutCount, openEnds } from "./openpaths";
 import { explainIssue, scaleChoices, sizeIssue, sizeLabel, sizeOfBounds, suggestedChoice, unitsName } from "./importscale";
-import { bedChoices, bedText, commonBed, fitsAnyLaser, parseBed, validateBed } from "./bedsize";
+import { bedChoices, bedText, fitsAnyLaser, sheetBed, validateBed } from "./bedsize";
 import type { BedSize } from "./bounds";
 import { initServerUi, type ServerUiHandle } from "./serverui";
 import { mergeRemoteTabs } from "./remotetabs";
@@ -54,9 +54,12 @@ const cursorEl = document.getElementById("cursor") as HTMLElement;
 
 const profiles = loadMachineProfiles();
 const laserBeds = profiles.map((p) => p.bed);
-const BED_KEY = "kerf.bed";
-/** The bed the pupil designs on. Which laser cuts the file is decided later by a teacher. */
-let bed: BedSize = (() => { try { return parseBed(localStorage.getItem(BED_KEY)); } catch { return null; } })() ?? commonBed(laserBeds);
+/** The bed the pupil designs on: the material's sheet, no bigger than every laser can cut (see followMaterial). Which laser
+ *  cuts the file is decided later by a teacher. */
+let bed: BedSize = sheetBed(null, laserBeds);
+/** The material (and its sheet size) the bed was last set from; when it changes, the bed follows. */
+let bedFrom = "";
+let bedOptions = bedChoices(laserBeds);
 let view: View;
 const doc = new Doc();
 /** Copies a pattern dialog (linear repeat, circular array) would make, drawn dashed while the dialog is open. Bed-space paths. */
@@ -576,6 +579,7 @@ function drawRulers(): void {
 }
 
 function draw(): void {
+  followMaterial();
   paper.project.clear();
   const { widthMm, heightMm } = bed;
   const a = bedToScreen(view, { x: 0, y: 0 });
@@ -702,16 +706,27 @@ function edit(fn: () => void): void {
 }
 
 // ---- toolbar ----
-// Bed size: every laser's size is offered, with a size that fits all of them first, and a custom size.
-const bedOptions = bedChoices(laserBeds);
+// Bed size: the material's sheet first (cut down to what every laser can cut), then each laser size that fits on the sheet,
+// and a custom size. Choosing another material, or a teacher changing its sheet size, resizes the bed to that sheet.
 function refreshBedSelect(): void {
   const match = bedOptions.find((c) => Math.abs(c.bed.widthMm - bed.widthMm) < 0.01 && Math.abs(c.bed.heightMm - bed.heightMm) < 0.01);
   bedSelect.replaceChildren(...bedOptions.map((c) => new Option(c.label, c.value)), new Option(match ? "Custom size\u2026" : `Custom (${bedText(bed)})\u2026`, "custom"));
   bedSelect.value = match ? match.value : "custom";
 }
+/** Resize the bed to the material's sheet when the material (or its sheet) has changed since the bed was last set.
+ *  Called at the start of every draw, so a material change from the dropdown, undo, another tab or a loaded file all count. */
+function followMaterial(): void {
+  const sheet = (findPreset(doc.state.materialId) ?? presetStore[0])?.sheet ?? null;
+  const key = `${doc.state.materialId}|${sheet?.widthMm}|${sheet?.heightMm}`;
+  if (key === bedFrom) return;
+  bedFrom = key;
+  bedOptions = bedChoices(laserBeds, sheet);
+  bed = bedOptions[0]!.bed;
+  refreshBedSelect();
+  view = fitView(bed.widthMm, bed.heightMm, paper.view.viewSize.width, paper.view.viewSize.height);
+}
 function setBed(next: BedSize): void {
   bed = next;
-  try { localStorage.setItem(BED_KEY, JSON.stringify(next)); } catch { /* remembering is a convenience */ }
   refreshBedSelect();
   fit();
 }

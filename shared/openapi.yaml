@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Kerf API
-  version: 0.2.56
+  version: 0.2.57
   description: |
     Contract between Kerf Editor, Kerf Server and Kerf Cutter. Versioned with the JSON schemas in this folder.
     Units mm, bed space Y-up. Pupils are identified by pupil ID only, never name. Uploaded file names are never stored.
@@ -718,7 +718,9 @@ paths:
     parameters:
       - {name: presetId, in: path, required: true, schema: {type: string}}
     get:
-      summary: Get preset (latest version)
+      summary: Get preset (latest version). With `version`, that version (the one a file was sent with and cuts with; old versions are kept after edits and deletion). 404 if there is no such version.
+      parameters:
+        - {name: version, in: query, required: false, schema: {type: integer, minimum: 1}}
       responses:
         "200":
           description: OK

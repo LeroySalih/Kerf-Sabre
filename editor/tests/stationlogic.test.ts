@@ -3,7 +3,8 @@ import { Doc } from "../src/doc";
 import { circle, rectangle, translation } from "../src/geometry";
 import { buildJob } from "../src/job";
 import type { QueueEntry, StationInfo } from "../src/server";
-import { formatClock, previewSvg, progressPct, remainingText, sizeOf, stepState } from "../src/stationlogic";
+import { PLACEHOLDER_PRESETS, type Preset } from "../src/presets";
+import { cutTimeEstimate, formatClock, jobSettings, jobsToLoad, previewSvg, progressPct, remainingText, sizeOf, stepState } from "../src/stationlogic";
 
 const entry = (over: Partial<QueueEntry> = {}): QueueEntry => ({ ticket: 4, jobId: "job-1", status: "approved", position: 1, own: false, next: true, ...over });
 const station = (over: Partial<StationInfo> = {}): StationInfo => ({ id: "station-1", online: true, state: "Idle", ...over });
@@ -98,5 +99,58 @@ describe("remainingText", () => {
     expect(remainingText({ jobId: "j", line: 1, totalLines: 2, actualS: 60 })).toBe("");
     expect(remainingText({ jobId: "j", line: 1, totalLines: 2, estimatedS: 300 })).toBe("");
     expect(remainingText(null, 300)).toBe("");
+  });
+});
+
+describe("cutTimeEstimate", () => {
+  it("shows the queue entry's estimate before a cut", () => {
+    expect(cutTimeEstimate(22 * 60)).toBe("about 22 min");
+    expect(cutTimeEstimate(90 * 60, 5)).toBe("about 1 h 30 min");
+  });
+  it("falls back to the job's own estimate when the queue has none", () => {
+    expect(cutTimeEstimate(null, 20)).toBe("about 20 s");
+    expect(cutTimeEstimate(0, 600)).toBe("about 10 min");
+  });
+  it("shows nothing when there is no estimate", () => {
+    expect(cutTimeEstimate(undefined, undefined)).toBe("");
+    expect(cutTimeEstimate(null, 0)).toBe("");
+  });
+});
+
+describe("jobsToLoad", () => {
+  it("loads the job on the laser as well as the one on show, so its design can sit beside the camera", () => {
+    expect(jobsToLoad(["job-2", "job-1"], new Set<string>())).toEqual(["job-2", "job-1"]);
+  });
+  it("loads each job once and skips ones already loaded or missing", () => {
+    expect(jobsToLoad(["job-1", "job-1"], new Set<string>())).toEqual(["job-1"]);
+    expect(jobsToLoad(["job-1", null, undefined, "job-3"], new Set(["job-1"]))).toEqual(["job-3"]);
+  });
+});
+
+describe("jobSettings", () => {
+  const ply = PLACEHOLDER_PRESETS.find((p) => p.id === "ply-3mm")!; // cut 100%, 3 mm/s, 2 passes; station-2 cuts at 2.5 mm/s
+  const edited = (over: Partial<Preset>): Preset => ({ ...ply, version: ply.version + 1, ...over });
+
+  it("shows the cut and score settings of the version the file was sent with, for this laser", () => {
+    expect(jobSettings(ply, ply, "station-1")).toEqual({ cut: "100% power, 3 mm/s, 2 passes, air on", score: "20% power, 20 mm/s, 1 pass, air off", newer: null });
+    expect(jobSettings(ply, ply, "station-2")!.cut).toBe("100% power, 2.5 mm/s, 2 passes, air on");
+  });
+
+  it("says when the material was edited after the file was sent, but keeps showing what the file cuts with", () => {
+    const later = edited({ cut: { ...ply.cut, powerPct: 90 } });
+    const s = jobSettings(ply, later, "station-1")!;
+    expect(s.cut).toBe("100% power, 3 mm/s, 2 passes, air on");
+    expect(s.newer).toEqual({ version: later.version, cut: "90% power, 3 mm/s, 2 passes, air on", score: "20% power, 20 mm/s, 1 pass, air off" });
+  });
+
+  it("does not flag a newer version that cuts the same on this laser (e.g. only marked tested, or another laser's override)", () => {
+    expect(jobSettings(ply, edited({ testedOn: ["station-1", "station-3"] }), "station-1")!.newer).toBeNull();
+    const other = edited({ laserOverrides: { ...ply.laserOverrides, "station-3": { cut: { powerPct: 80 } } } });
+    expect(jobSettings(ply, other, "station-1")!.newer).toBeNull();
+    expect(jobSettings(ply, other, "station-3")!.newer).not.toBeNull();
+  });
+
+  it("shows nothing until the sent version is known", () => {
+    expect(jobSettings(undefined, ply, "station-1")).toBeNull();
   });
 });

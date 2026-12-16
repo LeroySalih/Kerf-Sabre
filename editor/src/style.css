@@ -190,6 +190,10 @@ a.btnlink:hover { background: #eef0f3; }
 .st-facts { margin: 0; padding-left: 18px; font-size: 15px; line-height: 1.6; }
 .st-warn { color: #b45309; }
 .st-say { font-size: 18px; font-weight: 600; margin: 14px 0 8px; }
+.st-time { font-size: 15px; }
+.st-title-time { white-space: nowrap; }
+.st-settings { font-variant-numeric: tabular-nums; }
+span.st-time { margin-left: 10px; color: #333; }
 .st-confirm { display: block; margin: 10px 0 14px; font-size: 16px; }
 .st-confirm input { width: 20px; height: 20px; vertical-align: -4px; }
 .st-actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
@@ -200,8 +204,26 @@ a.btnlink:hover { background: #eef0f3; }
 .st-card button:disabled, .st-card button.disabled { opacity: 0.45; cursor: not-allowed; }
 .st-bar { height: 22px; background: #e5e7eb; border-radius: 11px; overflow: hidden; margin: 8px 0; }
 .st-fill { height: 100%; background: #f97316; transition: width 0.5s; }
-.st-cam { margin-top: 14px; max-width: 100%; border-radius: 8px; border: 1px solid var(--line); }
+.st-cam { max-width: 100%; border-radius: 8px; border: 1px solid var(--line); }
+.st-watch { display: flex; gap: 18px; flex-wrap: wrap; align-items: flex-start; margin-top: 14px; }
+.st-watch figure { margin: 0; }
+.st-watch figure:last-child { flex: 1 1 320px; min-width: 0; }
+.st-watch figcaption { font-size: 13px; color: #6b7280; margin-top: 4px; }
+.st-design svg { display: block; max-width: 100%; height: auto; }
 .st-error { color: #b91c1c; font-weight: 600; }
+.st-config { margin: 16px 20px 0; }
+.st-config > summary { cursor: pointer; list-style-position: inside; }
+.st-config > summary h2 { display: inline; margin: 0; }
+.st-config[open] > summary { margin-bottom: 8px; }
+.st-cfg-status { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; color: var(--muted, #555); margin-bottom: 10px; }
+.st-cfg-status .tag.ok { background: #dcfce7; color: #166534; }
+.st-cfg-status .tag.warn { background: #ffedd5; color: #9a3412; }
+.st-cfg-status .tag { border-radius: 999px; padding: 2px 10px; font-size: 13px; }
+.st-cfg-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 8px 0; }
+.st-cfg-row select, .st-cfg-row input { font-size: 15px; padding: 6px 8px; height: auto; }
+.st-config button { font-size: 15px; padding: 6px 14px; height: auto; line-height: 1.3; }
+.st-config button.st-icon { padding: 6px 9px; display: inline-flex; align-items: center; justify-content: center; }
+.st-cfg-cmd { flex: 1; height: auto; min-width: 24em; font-family: ui-monospace, monospace; font-size: 13px; padding: 6px 8px; }
 .st-ok { color: #166534; font-weight: 600; }
 .st-note { color: #1d4ed8; }
 .kdialog.teacher { min-width: 640px; max-width: 920px; }
@@ -352,3 +374,7 @@ td.cell.st-todo { background: #f9fafb; }
 /* The school's data agreement has ended (read_only) or is not signed yet (none): a banner on every page (agreement.ts). */
 .kerf-agreement { position: sticky; top: 0; z-index: 1000; padding: 8px 16px; font: 600 14px/1.4 system-ui, sans-serif; text-align: center; background: #fef3c7; color: #78350f; border-bottom: 1px solid #f59e0b; }
 .kerf-agreement[data-state="read_only"] { background: #fee2e2; color: #7f1d1d; border-bottom-color: #ef4444; }
+/* the Admin site's menu on the Station pages (same look as the Admin site's .ad-nav) */
+.st-nav { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 20px; background: var(--panel-2); border-bottom: 1px solid var(--line); }
+.st-nav a.btnlink { height: 32px; }
+a.btnlink.on, a.btnlink.on:hover { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }

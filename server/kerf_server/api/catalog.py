@@ -28,10 +28,11 @@ def create_preset(doc: dict[str, Any] = Body(...), p: Principal = Depends(requir
 
 
 @router.get("/presets/{preset_id}")
-def get_preset(preset_id: str, who: Principal = Depends(require("pupil", "station")), s: Session = Depends(get_session)):
-    doc = sp.latest_preset(s, who.school, preset_id)
+def get_preset(preset_id: str, version: int | None = None, who: Principal = Depends(require("pupil", "station")), s: Session = Depends(get_session)):
+    """The latest version, or with `version` the one a file was sent with (kept after edits and deletion: it is what the file cuts with)."""
+    doc = sp.latest_preset(s, who.school, preset_id) if version is None else sp.preset_version(s, who.school, preset_id, version)
     if doc is None:
-        raise ApiError(404, "not_found", f"There is no preset '{preset_id}'.")
+        raise ApiError(404, "not_found", f"There is no preset '{preset_id}'{'' if version is None else f' version {version}'}.")
     return doc
 
 

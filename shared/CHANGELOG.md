@@ -2,6 +2,11 @@
 
 Schemas and the API contract are versioned together. Breaking change = major bump + migration note.
 
+## 0.2.57 - the settings a file cuts with (additive)
+- `GET /presets/{presetId}?version=N` (anyone who can read presets, stations too) returns that version of the material: the one a file was sent with (`job.preset.version`), which is what its G-code uses even after the material is edited. Without `version` it is the latest, as before. `404` if there is no such version.
+- The Station page shows the selected file's Cut and Score power, speed, passes and air for that laser (its overrides applied), and says when the material has been edited since the file was sent, with a button to use the new settings (`PUT /jobs/{jobId}/preset` with the same material).
+- `schemaVersion` constants, `info.version`, Editor documents moved to `0.2.57`.
+
 ## 0.2.56 - no copies: school names, plans and class names are read live from UMS (breaking; deploy only after the move to UMS)
 - Kerf keeps no copy of a school's name, plan, school code, sign-in settings or terms, nor of a class's name, note, join code or teacher. On start-up the server drops those columns (`schools.name, plan, code, sign_in, terms`; `classes.label, join_code, teacher_id`). Outside development servers it refuses to start while a school is not linked to UMS or Kerf's own `staff_accounts`/`pupils` still have rows: run `ums-migrate`, `ums-classes` and `drop-copies` first (docs/AUTH-UMS.md).
 - Names and plans are read from UMS at sign-in and held in memory only: `name` in `GET /school` and `GET /schools` (and `schoolName` in `/auth/me`) is null until someone of the school has signed in since a restart; the plan is fetched through a signed-in person's UMS context when unknown, and a school whose plan is unknown keeps everything (lasers never stop).

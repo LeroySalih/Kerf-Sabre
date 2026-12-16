@@ -8,15 +8,17 @@ import { confirmDialog, infoDialog, openDialog } from "./dialog";
 import { describeDuplicates } from "./dedupe";
 import { dedupeJob, openPathsOf } from "./stationfix";
 import { fillWindow } from "./dom";
+import { adminHref, navFor } from "./admin/navlist";
 import { findPreset, presetLabel, setPresets, type Preset } from "./presets";
 import {
-  STATUS_TEXT, ServerError, changeJobDesign, changeJobPreset, disconnectStation, listPresets, markTested, pupilLabel, takeJob, approveJob, assignJob, cameraUrl, cancelJob, controlStation, deferJob, describeDuration, frameJob, getCalibration, getJob, getMachine, placeJob,
+  STATUS_TEXT, ServerError, changeJobDesign, changeJobPreset, disconnectStation, getPreset, listPresets, markTested, pupilLabel, takeJob, approveJob, assignJob, cameraUrl, cancelJob, controlStation, deferJob, describeDuration, frameJob, getCalibration, getJob, getMachine, placeJob,
   listJobsByStatus, listQueue, listStations, moveInQueue, rejectJob,
   type JobSummary, type QueueEntry, type Session, type StationInfo,
 } from "./server";
 import { applyFilter, filterBar, type FilterBar } from "./queuefilter";
 import { bulkText, prune, runEach, toggleAll } from "./queueselect";
-import { formatClock, previewSvg, progressPct, remainingText, sizeOf, sizeText, stepState } from "./stationlogic";
+import { configRights, stationConfigPanel, stationForm } from "./stationconfig";
+import { cutTimeEstimate, formatClock, jobSettings, jobsToLoad, previewSvg, progressPct, remainingText, sizeOf, sizeText, stepState } from "./stationlogic";
 
 const POLL_MS = 2000;
 
@@ -55,6 +57,10 @@ export function openStation(session: Session, onSignOut: () => void, opts: { sta
   root.replaceChildren();
   const stationId = opts.stationId ?? session.id;
   const jobCache = new Map<string, Awaited<ReturnType<typeof getJob>>>();
+  /** Material versions files were sent with ("id@version"): a version never changes, so each is fetched once. */
+  const sentPresets = new Map<string, Preset>();
+  const sentKey = (p: { id: string; version: number }) => `${p.id}@${p.version}`;
+  let presetPolls = 0;
   let confirmed = false;
   let confirmedFor = "";
   let notice = "";
@@ -70,10 +76,13 @@ export function openStation(session: Session, onSignOut: () => void, opts: { sta
   let picked: string | null = null;
   let aligning: { jobId: string; view: AlignView } | null = null;
   let data: { queue: QueueEntry[]; station?: StationInfo; failed: boolean } = { queue: [], failed: false };
+  let listedOnce = false; // the station list has been read at least once (until then, a missing station is not news)
   const qbar: FilterBar = filterBar(() => render(), `kerf.station.filter.${stationId}`);
   // the queue list is kept across the 2-second redraws so its scroll position stays put; it fills the window and scrolls inside
   const qscroll = h("div");
   const qfit = fillWindow(qscroll, 36, 200);
+  // staff see the station's configuration above the pupils' part of the page; it is built once so typing in it survives the redraws
+  const config = configRights(session.role).show ? stationConfigPanel(session, stationId, () => (opts.onOtherStation ? opts.onOtherStation() : onSignOut())) : null;
 
   const say = (t: string, kind: "info" | "error" = "info") => { notice = t; noticeKind = kind; render(); };
   const guard = async (fn: () => Promise<unknown>) => {
@@ -88,6 +97,7 @@ export function openStation(session: Session, onSignOut: () => void, opts: { sta
     try {
       const [q, stations] = await Promise.all([listQueue(session, stationId), listStations(session)]);
       data = { queue: q, station: stations.find((x) => x.id === stationId), failed: false };
+      listedOnce = true;
     } catch (e) {
       if (e instanceof ServerError && e.status === 401) { onSignOut(); return; }
       data = { ...data, failed: true };
@@ -108,7 +118,15 @@ export function openStation(session: Session, onSignOut: () => void, opts: { sta
     }
     if (st?.cameraAvailable) { const u = await cameraUrl(session, stationId); if (u) { if (cam) URL.revokeObjectURL(cam); cam = u; } }
     const next = focusEntry();
-    if (next?.jobId && !jobCache.has(next.jobId)) { try { jobCache.set(next.jobId, await getJob(session, next.jobId)); } catch { /* retry next poll */ } }
+    for (const id of jobsToLoad([next?.jobId, st?.currentJobId], jobCache)) { try { jobCache.set(id, await getJob(session, id)); } catch { /* retry next poll */ } }
+    // the material as it is now (a teacher may edit it while this page is open) and the version the selected file was sent with
+    if (presetPolls++ % 15 === 0) { try { setPresets(await listPresets(session)); } catch { /* try again later */ } }
+    const sent = next?.jobId ? jobCache.get(next.jobId)?.preset : undefined;
+    if (sent && !sentPresets.has(sentKey(sent))) {
+      const now = findPreset(sent.id);
+      if (now?.version === sent.version) sentPresets.set(sentKey(sent), now);
+      else { try { sentPresets.set(sentKey(sent), await getPreset(session, sent.id, sent.version)); } catch { /* retry next poll */ } }
+    }
     render();
   }
 
@@ -142,8 +160,8 @@ export function openStation(session: Session, onSignOut: () => void, opts: { sta
       ...(st?.online && session.role !== "station" && !st.currentJobId ? [button("Disconnect Cutter", () => { if (confirm(`Disconnect the Cutter from ${stationId}? It stays disconnected until someone starts it again on its PC.`)) void guard(() => disconnectStation(session, stationId)); })] : []),
       ...(opts.onOtherStation ? [button("Other stations", () => opts.onOtherStation!())] : []),
       ...(session.role === "admin" || session.role === "teacher" ? [h("a", { class: "btnlink", href: "/editor/" }, "Editor")] : []),
-      ...(session.role === "admin" || session.role === "technician" ? [h("a", { class: "btnlink", href: "/admin/" }, "Admin site")] : []),
       button("Sign out", onSignOut));
+    const menu = adminMenu(session);
     const was = qbar.capture();
     const main = h("div", { class: "st-main" });
     const shownQueue = applyFilter(data.queue, qbar.get());
@@ -159,7 +177,8 @@ export function openStation(session: Session, onSignOut: () => void, opts: { sta
     else panel.append(...readyPanel(next, st));
     if (notice) panel.append(h("p", { class: noticeKind === "error" ? "st-error" : "st-note", role: "alert" }, notice));
     main.append(panel);
-    root.replaceChildren(head, main);
+    config?.update(st, !listedOnce || data.failed || !!st);
+    root.replaceChildren(head, ...(menu ? [menu] : []), ...(config ? [config.el] : []), main);
     qbar.attach(qsec, qsec.children[1] ?? null, was); // the filter sits under the heading and keeps its focus across refreshes
     qfit.fit();
     qscroll.scrollTop = qtop;
@@ -221,7 +240,16 @@ export function openStation(session: Session, onSignOut: () => void, opts: { sta
         button(paused ? "Resume" : "Pause", () => void guard(() => controlStation(session, stationId, paused ? "resume" : "pause"))),
         button("Stop", () => { if (confirm("Stop cutting now? The job cannot be restarted from where it stopped.")) void guard(() => controlStation(session, stationId, "stop")); }, "danger")),
     ];
-    if (cam) out.push(h("img", { class: "st-cam", src: cam, alt: "Camera view of the laser bed" }));
+    // the design beside the camera picture, so the pupil can see what the laser is cutting and check it against the bed
+    const job = st.currentJobId ? jobCache.get(st.currentJobId) : undefined;
+    const svg = job ? previewSvg(job.objects, 360) : "";
+    const watch = h("div", { class: "st-watch" });
+    if (svg) {
+      const pv = h("div", { class: "st-preview st-design" }); pv.innerHTML = svg;
+      watch.append(h("figure", {}, pv, h("figcaption", {}, "The design")));
+    }
+    if (cam) watch.append(h("figure", {}, h("img", { class: "st-cam", src: cam, alt: "Camera view of the laser bed" }), h("figcaption", {}, "The laser camera")));
+    if (watch.childElementCount) out.push(watch);
     return out;
   }
 
@@ -272,23 +300,30 @@ export function openStation(session: Session, onSignOut: () => void, opts: { sta
     const material = preset ? `${presetLabel(preset)}` : next.presetId ?? "the chosen material";
     const size = job ? sizeOf(job.objects) : null;
     const jumping = next.jobId !== headEntry()?.jobId;
+    const cutTime = cutTimeEstimate(next.estimatedS, job?.estimate?.durationS);
+    // the cutting time is part of the title: it decides what gets cut in the time left in a lesson
+    const titleTime = cutTime ? [" · ", h("span", { class: "st-title-time" }, `${cutTime} to cut`)] : [];
+    const settings = job ? jobSettings(sentPresets.get(sentKey(job.preset)), findPreset(job.preset.id), stationId) : null;
     if (foreign(next)) {
       const from = next.station && next.station !== stationId ? next.station : next.framedOn;
-      out.push(h("h2", {}, `Ticket ${next.ticket}${next.pupilId ? ` · ${pupilLabel(next.pupilId, next.pupilName)}` : ""}`),
+      out.push(h("h2", {}, `Ticket ${next.ticket}${next.pupilId ? ` · ${pupilLabel(next.pupilId, next.pupilName)}` : ""}`, ...titleTime),
         h("p", { class: "st-note" }, `This file is for ${from}. If ${stationId} should cut it instead, take it over: it keeps its place in the queue and ${from} will no longer offer it.`),
         h("div", { class: "st-actions" },
           button(`Take over for ${stationId}`, () => void guard(async () => { await takeJob(session, next.jobId!, stationId); picked = next.jobId!; say(`${stationId} now has ticket ${next.ticket}.`); }), busy ? "disabled" : "on"),
           button("Reject with a note…", () => void rejectWithNote(next), "danger")));
       return out;
     }
-    out.push(h("h2", {}, `${jumping ? "Selected" : "Next"}: ticket ${next.ticket}${next.pupilId ? ` · ${pupilLabel(next.pupilId, next.pupilName)}` : ""}`));
+    out.push(h("h2", {}, `${jumping ? "Selected" : "Next"}: ticket ${next.ticket}${next.pupilId ? ` · ${pupilLabel(next.pupilId, next.pupilName)}` : ""}`, ...titleTime));
     if (jumping) out.push(h("p", { class: "st-note" }, `This is not the next file in the queue${headEntry() ? ` (ticket ${headEntry()!.ticket} is)` : ""}. Cutting it now takes it ahead of the others.`, button("Back to the next file", () => { picked = null; confirmed = false; void refresh(); }, "link")));
     const info = h("div", { class: "st-info" });
     if (job) { const pv = h("div", { class: "st-preview" }); pv.innerHTML = previewSvg(job.objects); info.append(pv); }
     const facts = h("ul", { class: "st-facts" },
       h("li", {}, `Material: ${material}`),
       ...(size ? [h("li", {}, `Size: ${Math.round(size.w * 10) / 10} × ${Math.round(size.h * 10) / 10} mm`)] : []),
-      ...(next.estimatedS ? [h("li", {}, `About ${describeDuration(next.estimatedS)} to cut`)] : []),
+      ...(settings ? [h("li", { class: "st-settings" }, `Cut: ${settings.cut}`), h("li", { class: "st-settings" }, `Score: ${settings.score}`)] : []),
+      ...(settings?.newer ? [h("li", { class: "st-warn" }, `${material} has been changed since this file was sent, and this file still uses the settings above. The new settings are Cut: ${settings.newer.cut}; Score: ${settings.newer.score}.`,
+        ...(["technician", "teacher", "admin"].includes(session.role) && !busy ? [" ", button("Use the new settings", () => void guard(async () => { await changeJobPreset(session, next.jobId!, job!.preset.id); jobCache.delete(next.jobId!); confirmed = false; say(`Ticket ${next.ticket} now uses the new ${material} settings. It keeps its place in the queue. Frame it again before cutting.`); }), "link")] : [])
+      )] : []),
       ...(job?.origin.mode === "current-position" ? [h("li", {}, `Placed at the laser head (${job.origin.anchor.replace("-", " ")}). Move the head to that spot on your material before you Frame.`)] : []),
       ...(job?.warnings ?? []).map((w) => h("li", { class: "st-warn" }, w)));
     info.append(facts);
@@ -317,7 +352,8 @@ export function openStation(session: Session, onSignOut: () => void, opts: { sta
       button(step.framed ? "Frame again" : "Frame", () => void guard(async () => { await frameJob(session, next.jobId!, stationId, skip(next)); say("The laser is tracing the outline (laser off). Check it sits on your material."); }), step.canFrame && !busy ? "" : "disabled")));
     out.push(h("label", { class: "st-confirm" }, check, ` I have loaded ${material}`));
     out.push(h("div", { class: "st-actions" },
-      button("Start cutting", () => void guard(async () => { await assignJob(session, next.jobId!, stationId, true, skip(next)); confirmed = false; lastJob = null; }), step.canStart && !busy ? "go" : "disabled")));
+      button("Start cutting", () => void guard(async () => { await assignJob(session, next.jobId!, stationId, true, skip(next)); confirmed = false; lastJob = null; }), step.canStart && !busy ? "go" : "disabled"),
+      ...(cutTime ? [h("span", { class: "st-time" }, `Takes ${cutTime}`)] : [])));
     out.push(h("div", { class: "st-actions" },
       button("Not ready: let the next person go", () => void guard(async () => { await deferJob(session, next.jobId!); picked = null; }), "link"),
       button("Reject with a note…", () => void rejectWithNote(next), "danger")));
@@ -331,6 +367,15 @@ export function openStation(session: Session, onSignOut: () => void, opts: { sta
   render();
 }
 
+/** The Admin site's menu, on the Station pages too, for the staff who have one (a laser PC's station token has none). Each entry
+ * opens that Admin page; "Station pages" is shown as the page you are on. */
+export function adminMenu(session: Session): HTMLElement | null {
+  const items = navFor(session.role, session.features ?? session.plan);
+  if (!items.length) return null;
+  return h("nav", { class: "st-nav", "aria-label": "Admin pages" },
+    ...items.map((n) => h("a", { class: n.key === "stationpages" ? "btnlink on" : "btnlink", href: adminHref(n.key) }, n.title)));
+}
+
 /** A technician chooses which laser's Station page to open. */
 export function openStationPicker(session: Session, onPick: (stationId: string) => void, onSignOut: () => void): void {
   const root = document.getElementById("station")!;
@@ -339,12 +384,14 @@ export function openStationPicker(session: Session, onPick: (stationId: string) 
   const draw = async () => {
     try {
       const all = await listStations(session);
-      list.replaceChildren(h("h2", {}, "Choose a laser"), ...(all.length ? all.map((st) => h("p", {}, button(st.id, () => onPick(st.id), "on"), ` ${st.online ? `Connected · ${st.state ?? ""}` : "Cutter not connected"}`)) : [h("p", { class: "hint" }, "There are no stations yet. An admin can add one on the Admin site.")]));
+      const add = configRights(session.role).edit ? [h("p", {}, button("Add a station", () => void stationForm(session).then((saved) => { if (saved) void draw(); })))] : [];
+      list.replaceChildren(h("h2", {}, "Choose a laser"), ...add, ...(all.length ? all.map((st) => h("p", {}, button(st.id, () => onPick(st.id), "on"), ` ${st.online ? `Connected · ${st.state ?? ""}` : "Cutter not connected"}`)) : [h("p", { class: "hint" }, "There are no stations yet.")]));
     } catch (e) { list.replaceChildren(h("p", { class: "st-error", role: "alert" }, msg(e))); }
   };
   void draw();
+  const menu = adminMenu(session);
   root.replaceChildren(h("header", { class: "st-head" }, h("strong", {}, "Kerf"), h("span", {}, "Station pages"), h("span", { class: "spacer" }),
-    ...(session.role === "admin" || session.role === "technician" ? [h("a", { class: "btnlink", href: "/admin/" }, "Admin site")] : []), button("Sign out", onSignOut)), h("div", { class: "st-main" }, list));
+    button("Sign out", onSignOut)), ...(menu ? [menu] : []), h("div", { class: "st-main" }, list));
 }
 
 export function closeStation(): void {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bedChoices, bedText, commonBed, fitsAnyLaser, parseBed, validateBed } from "../src/bedsize";
+import { bedChoices, bedText, commonBed, fitsAnyLaser, sheetBed, validateBed } from "../src/bedsize";
 
 const beds = [{ widthMm: 400, heightMm: 415 }, { widthMm: 355, heightMm: 390 }, { widthMm: 400, heightMm: 415 }];
 
@@ -21,11 +21,21 @@ describe("bed size", () => {
     expect(validateBed(300, NaN)).toMatch(/between/);
     expect(validateBed(5000, 200)).toMatch(/between/);
   });
-  it("only accepts a sensible remembered size", () => {
-    expect(parseBed(JSON.stringify({ widthMm: 300, heightMm: 250 }))).toEqual({ widthMm: 300, heightMm: 250 });
-    expect(parseBed("nonsense")).toBeNull();
-    expect(parseBed(null)).toBeNull();
-    expect(parseBed(JSON.stringify({ widthMm: 1, heightMm: 250 }))).toBeNull();
+  it("uses the material's sheet when it is smaller than the lasers", () => {
+    const mdf = { widthMm: 300, heightMm: 300 };
+    expect(sheetBed(mdf, beds)).toEqual(mdf);
+    const c = bedChoices(beds, mdf);
+    expect(c).toHaveLength(1); // every laser is bigger than the sheet, so the sheet is the only size
+    expect(c[0]).toMatchObject({ label: "Material sheet (300 × 300 mm)", bed: mdf });
+  });
+  it("cuts a big sheet down to what every laser can cut", () => {
+    const sheet = { widthMm: 600, heightMm: 400 };
+    expect(sheetBed(sheet, beds)).toEqual({ widthMm: 355, heightMm: 390 });
+    expect(bedChoices(beds, sheet).map((c) => c.label)).toEqual(["Fits every laser (355 × 390 mm)", "400 × 400 mm"]);
+  });
+  it("cuts one side of the sheet only", () => {
+    expect(sheetBed({ widthMm: 600, heightMm: 200 }, beds)).toEqual({ widthMm: 355, heightMm: 200 });
+    expect(sheetBed(null, beds)).toEqual(commonBed(beds));
   });
   it("knows when a design is too big for every laser", () => {
     const outside = (items: number[], b: { widthMm: number }) => items.filter((w) => w > b.widthMm);

@@ -5,9 +5,10 @@ describe("which Admin pages a role sees", () => {
   it("a technician sees only the station pages, nothing else of the admin site", () => {
     expect(pagesFor("technician").map((p) => p.key)).toEqual(["stationpages"]);
   });
-  it("an admin has the station pages too; a teacher does not", () => {
+  it("admins and teachers have the station pages; the old Stations page is gone (its settings are on each Station page)", () => {
     expect(pagesFor("admin").map((p) => p.key)).toContain("stationpages");
-    expect(pagesFor("teacher").map((p) => p.key)).not.toContain("stationpages");
+    expect(pagesFor("teacher").map((p) => p.key)).toContain("stationpages");
+    for (const role of ["admin", "teacher", "technician"]) expect(pagesFor(role).map((p) => p.key)).not.toContain("stations");
     expect(pagesFor("teacher").map((p) => p.key)).not.toContain("staff");
     expect(pagesFor("teacher").map((p) => p.key)).toContain("materials");
     expect(pagesFor("technician").map((p) => p.key)).not.toContain("materials");
@@ -23,7 +24,7 @@ describe("free and paid schools", () => {
   });
   it("a paid school (or one from before plans) keeps every page", () => {
     expect(pagesFor("admin", "paid").map((p) => p.key)).toContain("queue");
-    expect(pagesFor("admin").map((p) => p.key)).toContain("stations");
+    expect(pagesFor("admin").map((p) => p.key)).toContain("stationpages");
   });
 });
 

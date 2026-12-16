@@ -11,7 +11,7 @@ API = "/api/v1"
 
 
 def preset(**over):
-    base = {"schemaVersion": "0.2.56", "id": "felt-2mm", "version": 1, "material": "Felt", "thicknessMm": 2, "sheet": {"widthMm": 300, "heightMm": 300},
+    base = {"schemaVersion": "0.2.57", "id": "felt-2mm", "version": 1, "material": "Felt", "thicknessMm": 2, "sheet": {"widthMm": 300, "heightMm": 300},
             "kerfMm": 0.1, "cut": {"powerPct": 50, "speedMmPerS": 8, "passes": 1, "airAssist": True}, "score": {"powerPct": 10, "speedMmPerS": 30, "passes": 1, "airAssist": False}}
     base.update(over)
     return base
@@ -37,6 +37,15 @@ class TestPresets:
         assert client.get(f"{API}/presets/felt-2mm", headers=h).json()["kerfMm"] == 0.12
         again = client.put(f"{API}/presets/felt-2mm", json=preset(kerfMm=0.2, version=99), headers=h).json()
         assert again["version"] == 3  # the client cannot choose the version
+
+    def test_an_old_version_can_be_read_for_the_files_sent_with_it(self, client, tokens):
+        h = auth(tokens["teacher"])
+        client.post(f"{API}/presets", json=preset(), headers=h)
+        client.put(f"{API}/presets/felt-2mm", json=preset(cut={"powerPct": 70, "speedMmPerS": 5, "passes": 2, "airAssist": True}), headers=h)
+        assert client.get(f"{API}/presets/felt-2mm", headers=h).json()["cut"]["powerPct"] == 70
+        old = client.get(f"{API}/presets/felt-2mm", params={"version": 1}, headers=auth(tokens["station"]))
+        assert old.status_code == 200 and old.json()["version"] == 1 and old.json()["cut"]["powerPct"] == 50
+        assert client.get(f"{API}/presets/felt-2mm", params={"version": 9}, headers=h).status_code == 404
 
     def test_invalid_presets_are_refused_with_details(self, client, tokens):
         r = client.post(f"{API}/presets", json=preset(cut={"powerPct": 150, "speedMmPerS": 3, "passes": 1, "airAssist": True}), headers=auth(tokens["teacher"]))
@@ -137,7 +146,7 @@ class TestMaterialsPage:
 
     def test_create_then_edit_with_a_laser_override(self, client, tokens):
         t = {"Authorization": f"Bearer {tokens['teacher']}"}
-        doc = {"schemaVersion": "0.2.56", "id": "mdf-6mm", "version": 1, "material": "MDF", "thicknessMm": 6,
+        doc = {"schemaVersion": "0.2.57", "id": "mdf-6mm", "version": 1, "material": "MDF", "thicknessMm": 6,
                "sheet": {"widthMm": 600, "heightMm": 400, "costSar": None}, "kerfMm": 0.2,
                "cut": {"powerPct": 100, "speedMmPerS": 2, "passes": 3, "airAssist": True},
                "score": {"powerPct": 20, "speedMmPerS": 20, "passes": 1, "airAssist": False}, "laserOverrides": {}, "testedOn": []}

@@ -4,10 +4,24 @@ import { circle, rectangle, translation } from "../src/geometry";
 import { buildJob } from "../src/job";
 import type { QueueEntry, StationInfo } from "../src/server";
 import { PLACEHOLDER_PRESETS, type Preset } from "../src/presets";
-import { cutTimeEstimate, formatClock, jobSettings, jobsToLoad, previewSvg, progressPct, remainingText, sizeOf, stepState } from "../src/stationlogic";
+import { CUTTING_OFFLINE, connectionLabel, cutTimeEstimate, formatClock, jobSettings, jobsToLoad, previewSvg, progressPct, remainingText, sizeOf, stepState } from "../src/stationlogic";
 
 const entry = (over: Partial<QueueEntry> = {}): QueueEntry => ({ ticket: 4, jobId: "job-1", status: "approved", position: 1, own: false, next: true, ...over });
 const station = (over: Partial<StationInfo> = {}): StationInfo => ({ id: "station-1", online: true, state: "Idle", ...over });
+
+describe("a cut that carries on while the connection is down", () => {
+  it("says the laser is cutting offline and how to stop it, and offers nothing to press", () => {
+    const st = station({ online: false, state: null, currentJobId: "job-1" });
+    expect(stepState(entry(), st, "station-1", true)).toMatchObject({ canFrame: false, canStart: false, say: CUTTING_OFFLINE });
+    expect(CUTTING_OFFLINE).toContain("stop button on the laser");
+    expect(connectionLabel(st)).toBe("Cutting offline");
+  });
+  it("a laser that is simply not connected still says so", () => {
+    expect(stepState(entry(), station({ online: false }), "station-1", true).say).toContain("not connected");
+    expect(connectionLabel(station({ online: false }))).toBe("Cutter not connected");
+    expect(connectionLabel(station())).toBe("Connected · Idle");
+  });
+});
 
 describe("stepState", () => {
   it("walks the pupil through frame, confirm, start", () => {

@@ -117,7 +117,7 @@ The contract change should be *proposed* early (section 7) so other sessions can
 
 ## 12. Open questions for the owner
 1. School network: does a proxy or filter block outbound WebSocket/HTTPS from the station PCs? Spike test 10 never ran; run it with the Server URL set before M4 trials.
-2. WebSocket loss mid-cut: hold and reset immediately (brief) or after a short grace period (proposal: 5 s) to ride out blips?
+2. WebSocket loss mid-cut: hold and reset immediately (brief) or after a short grace period (proposal: 5 s) to ride out blips? **Answered 2026-12-17: neither. Keep cutting from the downloaded file and report the result when the connection is back; the laser's own stop button is the fallback while offline.**
 3. Homing: required at every Cutter start, or only after an alarm or reset? Proposal: after start, alarm and reset; otherwise trusted.
 4. Falcon model names for the two machine types, so machine profiles can replace the placeholders.
 5. Network-only cameras (A1 Pro class) are out of scope for these four stations; confirm.

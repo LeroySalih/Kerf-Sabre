@@ -9,6 +9,7 @@ import pytest
 from kerf_cutter.config import Config
 from kerf_cutter.devices.manager import DeviceManager
 from kerf_cutter.logs import CutterLog
+from kerf_cutter.net.http import FetchError
 from kerf_cutter.station import Station
 
 from .fake_grbl import FakeGrbl
@@ -23,13 +24,14 @@ async def quick(s):
 
 
 class Rig:
-    def __init__(self, tmp_path, sim=None, grace=0.1, fetch=None):
+    def __init__(self, tmp_path, sim=None, grace=0.0, fetch=None, results_path=None):
         self.sim = sim or FakeGrbl()
-        self.cfg = Config(station="station-1", token="ks_x", camera={"enabled": False}, ws_loss_grace_s=grace)
+        self.cfg = Config(station="station-1", token="ks_x", camera={"enabled": False}, stop_on_server_loss_s=grace)
         self.log = CutterLog(tmp_path, "station-1", level="DEBUG")
         self.sims = [self.sim]
         self.devices = DeviceManager(self.cfg, self.log, list_ports=lambda: [LASER], open_serial=lambda p, b: self.sims[-1])
-        self.st = Station(self.cfg, self.log, devices=self.devices, loop_sleep=asyncio.sleep, fetch=fetch or (lambda cfg, path, sha: GOOD))
+        self.st = Station(self.cfg, self.log, devices=self.devices, loop_sleep=asyncio.sleep, fetch=fetch or (lambda cfg, path, sha: GOOD),
+                          results_path=results_path)
         self.sent: list[dict] = []
         self.online = True
 
@@ -81,21 +83,76 @@ async def test_a_second_job_while_one_runs_is_refused_with_an_ack_and_the_first_
     assert rig.of("result")[0]["outcome"] == "cancelled"
 
 
-async def test_losing_the_server_during_a_cut_holds_and_resets_after_the_grace_and_reports_failed(rig):
+async def test_losing_the_server_during_a_cut_does_not_stop_it_and_the_result_is_sent_when_it_is_back(tmp_path):
+    r = Rig(tmp_path, results_path=tmp_path / "pending-results.json")
+    assert await r.st.connect_machine()
+    r.sim.moves_per_line = 40
+    await r.run_job("job-1")
+    await wait(lambda: r.st.state == "running")
+    since = len(r.sim.written)
+    r.online = False
+    r.st._on_disconnected()
+    await wait(lambda: r.st.runner is None, 30)  # the job runs to the end with nobody listening
+    assert b"!" not in r.sim.written[since:] and b"\x18" not in r.sim.written[since:]  # never held, never reset
+    assert r.st.state == "idle" and not r.of("result")
+    assert '"job-1"' in (tmp_path / "pending-results.json").read_text()  # on disk while the server is away
+    r.online = True
+    await r.st._on_connected()
+    assert r.of("result")[0]["jobId"] == "job-1" and r.of("result")[0]["outcome"] == "done"
+    r.st._stop = True
+    r.log.close()
+
+
+async def test_a_result_is_kept_on_disk_until_the_server_confirms_it_even_across_a_restart(tmp_path):
+    path = tmp_path / "pending-results.json"
+    r = Rig(tmp_path, results_path=path)
+    assert await r.st.connect_machine()
+    await r.run_job("job-1")
+    await wait(lambda: r.of("result"), 30)  # sent, but not yet confirmed
+    r.st._stop = True
+    r.log.close()
+    again = Rig(tmp_path, results_path=path)  # the Cutter restarts before the server's answer came
+    await again.st._on_connected()
+    assert [m["jobId"] for m in again.of("result")] == ["job-1"]
+    await again.st._on_message({"type": "result_ack", "jobId": "job-1"})
+    assert again.st._results == [] and path.read_text() == "[]"
+    again.sent.clear()
+    await again.st._on_connected()
+    assert again.of("result") == []  # confirmed: never sent again
+    again.log.close()
+
+
+async def test_hello_names_the_job_still_being_cut_so_the_server_can_pick_it_up(rig):
     rig.sim.moves_per_line = 300
     await rig.run_job("job-1")
     await wait(lambda: rig.st.state == "running")
-    rig.online = False
-    rig.st._on_disconnected()
-    await wait(lambda: rig.st.runner is None, 10)
-    assert b"!" in rig.sim.written and b"\x18" in rig.sim.written
-    rig.online = True
-    await rig.st._on_connected()  # the server is back: the result that could not be sent is delivered now
-    res = rig.of("result")[0]
+    await rig.st._on_connected()
+    assert rig.of("hello")[-1]["jobId"] == "job-1"
+    await rig.st._on_message({"type": "control", "command": "stop"})
+    await wait(lambda: rig.st.runner is None)
+    await rig.st._on_connected()
+    assert "jobId" not in rig.of("hello")[-1]
+
+
+async def test_with_stop_on_server_loss_set_the_old_hold_and_reset_comes_back(tmp_path):
+    r = Rig(tmp_path, grace=0.1)
+    assert await r.st.connect_machine()
+    r.sim.moves_per_line = 300
+    await r.run_job("job-1")
+    await wait(lambda: r.st.state == "running")
+    r.online = False
+    r.st._on_disconnected()
+    await wait(lambda: r.st.runner is None, 10)
+    assert b"!" in r.sim.written and b"\x18" in r.sim.written
+    r.online = True
+    await r.st._on_connected()
+    res = r.of("result")[0]
     assert res["jobId"] == "job-1" and res["outcome"] == "failed" and "connection to the server was lost" in res["message"]
+    r.st._stop = True
+    r.log.close()
 
 
-async def test_a_blip_shorter_than_the_grace_does_not_stop_the_cut(tmp_path):
+async def test_a_blip_shorter_than_stop_on_server_loss_does_not_stop_the_cut(tmp_path):
     r = Rig(tmp_path, grace=2.0)
     assert await r.st.connect_machine()
     r.sim.moves_per_line = 40
@@ -110,6 +167,53 @@ async def test_a_blip_shorter_than_the_grace_does_not_stop_the_cut(tmp_path):
     assert r.of("result")[0]["outcome"] == "done"
     r.st._stop = True
     r.log.close()
+
+
+async def test_a_download_that_drops_is_tried_again(tmp_path):
+    tries = []
+
+    def flaky(cfg, path, sha):
+        tries.append(1)
+        if len(tries) < 3:
+            raise FetchError("Could not reach the server: timeout", transient=True)
+        return GOOD
+
+    r = Rig(tmp_path, fetch=flaky)
+    r.st.sleep = quick
+    assert await r.st.connect_machine()
+    await r.run_job("job-1")
+    await wait(lambda: r.of("result"), 30)
+    assert len(tries) == 3 and r.of("ack")[0]["accepted"] is True and r.of("result")[0]["outcome"] == "done"
+    r.st._stop = True
+    r.log.close()
+
+
+async def test_a_refused_download_is_not_tried_again(tmp_path):
+    tries = []
+
+    def refused(cfg, path, sha):
+        tries.append(1)
+        raise FetchError("The server answered 403 for /x")
+
+    r = Rig(tmp_path, fetch=refused)
+    r.st.sleep = quick
+    assert await r.st.connect_machine()
+    await r.run_job("job-1")
+    await wait(lambda: r.of("ack"))
+    assert len(tries) == 1 and r.of("ack")[0]["accepted"] is False and "403" in r.of("ack")[0]["reason"]
+    r.st._stop = True
+    r.log.close()
+
+
+def test_the_old_five_second_setting_in_a_saved_cutter_json_is_ignored(tmp_path):
+    import json
+
+    from kerf_cutter import config as cfgmod
+
+    p = tmp_path / "cutter.json"
+    p.write_text(json.dumps({"station": "station-2", "ws_loss_grace_s": 5.0}))
+    cfg = cfgmod.load(p)
+    assert cfg.station == "station-2" and cfg.stop_on_server_loss_s == 0.0
 
 
 async def test_nothing_runs_until_the_laser_is_homed_and_idle(rig):

@@ -77,6 +77,8 @@ async def cutter_socket(ws: WebSocket):
             kind = m.get("type")
             if kind == "hello":
                 on_hello(hub, live, m)
+                if isinstance(m.get("jobId"), str):  # the Cutter is still cutting a job (it carried on through a dropped connection or our restart)
+                    run.resume(db, hub, who.id, m["jobId"])
             elif kind == "status":
                 live.state = str(m.get("state", ""))[:32] or live.state
                 mp = m.get("mpos")
@@ -104,6 +106,8 @@ async def cutter_socket(ws: WebSocket):
                 outcome = m.get("outcome")
                 if outcome in ("done", "failed", "cancelled"):
                     run.finish(db, hub, who.id, str(m.get("jobId")), outcome, m.get("message"), _num(m.get("actualS")))
+                    # the Cutter keeps a result on disk until we confirm it (also one we ignored: it was finished already, so sending it again is pointless)
+                    await ws.send_json({"type": "result_ack", "jobId": str(m.get("jobId"))})
             else:
                 hub.server_log(who.id, "WARNING", f"unknown message type {str(kind)[:32]!r}")
     except WebSocketDisconnect:

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Kerf API
-  version: 0.2.57
+  version: 0.2.58
   description: |
     Contract between Kerf Editor, Kerf Server and Kerf Cutter. Versioned with the JSON schemas in this folder.
     Units mm, bed space Y-up. Pupils are identified by pupil ID only, never name. Uploaded file names are never stored.
@@ -1808,6 +1808,7 @@ components:
           type: object
           description: "Parsed $$ values keyed by number; includes $30 and $32"
           additionalProperties: {type: string}
+        jobId: {type: string, description: "The job the Cutter is still cutting, if any. A cut carries on through a dropped connection (0.2.58); the Server picks the job up again if it lost track of it"}
     CutterStatus:
       type: object
       required: [type, station, state]
@@ -1862,7 +1863,7 @@ components:
         accepted: {type: boolean}
         reason: {type: string}
     CutterJobResult:
-      description: How a job ended. Sent once per job.
+      description: How a job ended. Kept by the Cutter and sent again on each reconnect until the Server answers `result_ack` (0.2.58), so the Server may see it more than once.
       type: object
       required: [type, station, jobId, outcome]
       properties:
@@ -1877,7 +1878,15 @@ components:
       oneOf:
         - {$ref: "#/components/schemas/ServerRunJob"}
         - {$ref: "#/components/schemas/ServerControl"}
+        - {$ref: "#/components/schemas/ServerResultAck"}
       discriminator: {propertyName: type}
+    ServerResultAck:
+      type: object
+      description: "The Server has a job's result (0.2.58). The Cutter keeps each result on disk and sends it again on every reconnect until this arrives"
+      required: [type, jobId]
+      properties:
+        type: {const: result_ack}
+        jobId: {type: string}
     ServerRunJob:
       type: object
       required: [type, jobId, gcodeUrl, presetVersion]

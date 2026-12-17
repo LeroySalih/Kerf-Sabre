@@ -2,6 +2,14 @@
 
 Schemas and the API contract are versioned together. Breaking change = major bump + migration note.
 
+## 0.2.58 - a cut carries on when the connection drops (additive)
+- The Cutter no longer holds and resets the laser when its connection to the Server drops during a cut (owner's decision, 2026-12-17). It already downloads the whole G-code file before starting, so it finishes the job from its own copy and keeps reconnecting. Faults on the laser itself still stop it at once. The Cutter setting `stop_on_server_loss_s` (> 0) brings back hold-and-reset after that many seconds offline; the old `ws_loss_grace_s` is ignored.
+- `CutterJobResult` is kept on the Cutter's disk and sent again on every reconnect until the Server answers the new `ServerResultAck` (`{"type": "result_ack", "jobId"}`). The Server answers it for every result, also one it ignores because the job was already finished.
+- `CutterHello.jobId`: the job the Cutter is still cutting. The Server picks it up again (`currentJobId`) when it had lost track of it, for example after a Server restart.
+- The Cutter tries the G-code download again (up to 3 times, within 12 s) when the server cannot be reached, answers 429/5xx, or the download is cut off.
+- The Station page says when a laser is cutting while its connection is down, and that the laser's own stop button is the way to stop it then.
+- `schemaVersion` constants, `info.version`, Editor documents moved to `0.2.58`.
+
 ## 0.2.57 - the settings a file cuts with (additive)
 - `GET /presets/{presetId}?version=N` (anyone who can read presets, stations too) returns that version of the material: the one a file was sent with (`job.preset.version`), which is what its G-code uses even after the material is edited. Without `version` it is the latest, as before. `404` if there is no such version.
 - The Station page shows the selected file's Cut and Score power, speed, passes and air for that laser (its overrides applied), and says when the material has been edited since the file was sent, with a button to use the new settings (`PUT /jobs/{jobId}/preset` with the same material).

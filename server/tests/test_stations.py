@@ -385,3 +385,51 @@ class TestMarkTested:
         assert client.post(f"{API}/presets/mdf-3mm/tested", json={"station": "station-1"}, headers=auth(tokens["pupil"])).status_code == 403
         assert client.post(f"{API}/presets/mdf-3mm/tested", json={"station": "station-9"}, headers=auth(tokens["teacher"])).status_code == 404
         assert client.post(f"{API}/presets/nope/tested", json={"station": "station-1"}, headers=auth(tokens["teacher"])).status_code == 404
+
+
+class TestACutCarriesOnThroughADroppedConnection:
+    """Owner's decision, 2026-12-17: the Cutter keeps cutting when its connection drops, and reports when it is back (shared 0.2.58)."""
+
+    def start(self, client, tokens, c):
+        jid = approved_job(client, tokens)
+        sh = auth(tokens["station"])
+        wait_for(lambda: st(client, tokens)["online"])
+        client.post(f"{API}/jobs/{jid}/frame", json={"station": "station-1"}, headers=sh)
+        assert client.post(f"{API}/jobs/{jid}/assign", json={"station": "station-1", "materialConfirmed": True}, headers=sh).status_code == 200
+        c.status("Run")
+        return jid
+
+    def test_the_job_stays_running_offline_and_is_picked_up_again_after_a_server_restart(self, client, tokens, app):
+        with FakeCutter(client, tokens["station"], auto_finish=None) as c:
+            jid = self.start(client, tokens, c)
+        s = wait_for(lambda: (d := st(client, tokens)) and not d["online"] and d)
+        assert s["currentJobId"] == jid  # offline, still cutting: the Station page can say so
+        assert client.get(f"{API}/jobs/{jid}", headers=auth(tokens["pupil"])).json()["status"] == "running"
+        app.state.hub.get("station-1").current_job = None  # what a server restart does to the in-memory hub
+        back = FakeCutter(client, tokens["station"], auto_finish=None)
+        back.hello = {**back.hello, "jobId": jid}
+        with back:
+            wait_for(lambda: st(client, tokens)["currentJobId"] == jid)
+            back.send({"type": "result", "station": "station-1", "jobId": jid, "outcome": "done", "actualS": 300.0})
+            assert back.wait_for("result_ack")["jobId"] == jid
+            wait_for(lambda: client.get(f"{API}/jobs/{jid}", headers=auth(tokens["pupil"])).json()["status"] == "done")
+            assert st(client, tokens)["currentJobId"] is None
+
+    def test_a_result_sent_again_is_confirmed_again_and_changes_nothing(self, client, tokens):
+        with FakeCutter(client, tokens["station"], auto_finish=None) as c:
+            jid = self.start(client, tokens, c)
+            c.send({"type": "result", "station": "station-1", "jobId": jid, "outcome": "done", "actualS": 9.0})
+            wait_for(lambda: client.get(f"{API}/jobs/{jid}", headers=auth(tokens["pupil"])).json()["status"] == "done")
+            c.received.clear()
+            c.send({"type": "result", "station": "station-1", "jobId": jid, "outcome": "failed", "message": "late copy"})
+            assert c.wait_for("result_ack")["jobId"] == jid
+        assert client.get(f"{API}/jobs/{jid}", headers=auth(tokens["pupil"])).json()["status"] == "done"
+
+    def test_a_hello_naming_a_job_that_is_not_running_here_is_ignored(self, client, tokens):
+        jid = approved_job(client, tokens)  # approved, never started
+        c = FakeCutter(client, tokens["station"], auto_finish=None)
+        c.hello = {**c.hello, "jobId": jid}
+        with c:
+            wait_for(lambda: st(client, tokens)["online"])
+            time.sleep(0.1)
+            assert st(client, tokens)["currentJobId"] is None

@@ -21,8 +21,10 @@ class Config:
     log_level: str = "INFO"
     #: Home ($H) after start-up, a stop or an alarm, so the position is known again before the next job.
     auto_home: bool = True
-    #: How long a lost server connection is tolerated during a cut before holding and resetting.
-    ws_loss_grace_s: float = 5.0
+    #: What a lost server connection does during a cut. 0 (the owner's choice, 2026-12-17): keep cutting from the Cutter's own copy of the
+    #: G-code and report the result when the connection is back. A positive number holds and resets the laser after that many seconds offline.
+    #: (The old `ws_loss_grace_s` key, 5 s, is ignored on load, so stations already set up keep cutting too.)
+    stop_on_server_loss_s: float = 0.0
 
     def ws_url(self) -> str:
         base = self.server_url.rstrip("/")

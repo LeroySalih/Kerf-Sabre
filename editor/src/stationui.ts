@@ -18,7 +18,7 @@ import {
 import { applyFilter, filterBar, type FilterBar, type Focus } from "./queuefilter";
 import { bulkText, prune, runEach, toggleAll } from "./queueselect";
 import { configRights, stationConfigPanel, stationForm } from "./stationconfig";
-import { cutTimeEstimate, formatClock, jobSettings, jobsToLoad, previewSvg, progressPct, remainingText, sizeOf, sizeText, stepState } from "./stationlogic";
+import { connectionLabel, cutTimeEstimate, formatClock, jobSettings, jobsToLoad, previewSvg, progressPct, remainingText, sizeOf, sizeText, stepState } from "./stationlogic";
 
 const POLL_MS = 2000;
 
@@ -156,7 +156,7 @@ export function openStation(session: Session, onSignOut: () => void, opts: { sta
 
     const head = h("header", { class: "st-head" },
       h("strong", {}, "Kerf"), h("span", {}, `Laser: ${stationId}`),
-      h("span", { class: `st-dot ${st?.online ? "on" : "off"}` }, st?.online ? `Connected · ${st.state ?? "…"}` : "Cutter not connected"),
+      h("span", { class: `st-dot ${st?.online ? "on" : "off"}` }, connectionLabel(st)),
       h("span", { class: "spacer" }),
       ...(st?.cameraAvailable ? [button(st.calibrated ? "Recalibrate camera" : "Calibrate camera", () => void calibrate(), st.calibrated ? "" : "on")] : []),
       ...(st?.online && session.role !== "station" && !st.currentJobId ? [button("Disconnect Cutter", () => { if (confirm(`Disconnect the Cutter from ${stationId}? It stays disconnected until someone starts it again on its PC.`)) void guard(() => disconnectStation(session, stationId)); })] : []),

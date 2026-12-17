@@ -229,6 +229,21 @@ def finish(db, hub: Hub, station_id: str, job_id: str, outcome: str, message: st
     hub.server_log(station_id, "INFO" if outcome == "done" else "WARNING", f"job {outcome}", job_id)
 
 
+def resume(db, hub: Hub, station_id: str, job_id: str) -> None:
+    """A Cutter that reconnects says which job it is still cutting: it carries on through a dropped connection (owner's decision, 2026-12-17).
+    If we lost track of it (our restart cleared the in-memory hub), pick it up again so the Station page shows it and no second job starts."""
+    live = hub.get(station_id)
+    if live.current_job == job_id:
+        return
+    with db.session() as s:
+        j = s.get(Job, job_id)
+        if j is None or j.station != station_id or j.status != "running":
+            hub.server_log(station_id, "WARNING", f"the Cutter says it is cutting {job_id[:40]!r}, which is not running on this laser", None)
+            return
+    live.current_job = job_id
+    hub.server_log(station_id, "INFO", "the Cutter is still cutting this job: picked it up again", job_id)
+
+
 def watchdog(db, hub: Hub, station_id: str) -> None:
     """A Cutter that says Idle for a while with no result for its job has lost it (restart, crash): fail the job so the pupil is not left waiting."""
     live = hub.get(station_id)

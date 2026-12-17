@@ -15,7 +15,11 @@ USER_AGENT = f"kerf-cutter/{__version__}"
 
 
 class FetchError(Exception):
-    pass
+    """`transient` is True when trying again may work: the server could not be reached, or answered 429/5xx (a restart, a proxy blip)."""
+
+    def __init__(self, message: str, transient: bool = False):
+        super().__init__(message)
+        self.transient = transient
 
 
 def _open(req: urllib.request.Request, timeout: float):
@@ -26,19 +30,22 @@ def _open(req: urllib.request.Request, timeout: float):
             said = exc.read(200).decode("utf-8", "replace").strip().replace("\n", " ")
         except Exception:  # noqa: BLE001
             said = ""
-        raise FetchError(f"The server answered {exc.code} for {req.full_url.split('?')[0]}" + (f": {said}" if said else "")) from exc
+        raise FetchError(f"The server answered {exc.code} for {req.full_url.split('?')[0]}" + (f": {said}" if said else ""), transient=exc.code == 429 or exc.code >= 500) from exc
     except Exception as exc:  # noqa: BLE001
-        raise FetchError(f"Could not reach the server: {type(exc).__name__}: {exc}") from exc
+        raise FetchError(f"Could not reach the server: {type(exc).__name__}: {exc}", transient=True) from exc
 
 
 def fetch_gcode(cfg: Config, path: str, sha256: str | None, timeout: float = 30.0) -> str:
     """The G-code at `path` on the server, checked against its hash. Raises FetchError on any problem (and on a mismatch)."""
     req = urllib.request.Request(cfg.server_url.rstrip("/") + path, headers={"Authorization": f"Bearer {cfg.token}", "User-Agent": USER_AGENT})
     with _open(req, timeout) as resp:
-        data = resp.read()
+        try:
+            data = resp.read()
+        except Exception as exc:  # noqa: BLE001 - the connection dropped part-way through the download
+            raise FetchError(f"The download was cut off: {type(exc).__name__}: {exc}", transient=True) from exc
     got = hashlib.sha256(data).hexdigest()
     if sha256 and got != sha256:
-        raise FetchError("The G-code does not match its checksum, so it was damaged or changed on the way. Not running it.")
+        raise FetchError("The G-code does not match its checksum, so it was damaged or changed on the way. Not running it.", transient=True)  # a cut-off download: try again
     return data.decode("utf-8")
 
 

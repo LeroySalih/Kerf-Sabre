@@ -2,13 +2,20 @@
 
 States: starting -> disconnected (no laser found) -> connecting -> needs_home -> idle -> framing | running <-> paused -> idle; alarm; needs_attention.
 Safety (the brief and cutter/PLAN.md): jobs and Frame are refused unless the laser is homed and idle; every G-code file is scanned again here before any
-line is sent; Stop is `!` then reset from any state; any fault, lost server connection (after a short grace) or serial error means hold then reset and the
-job FAILED with a reason; after any stop or fault the position is not trusted until homing has run again; a job is never resumed after a restart."""
+line is sent; Stop is `!` then reset from any state; any fault or serial error means hold then reset and the job FAILED with a reason; after any stop or
+fault the position is not trusted until homing has run again; a job is never resumed after a restart.
+
+A lost server connection does NOT stop a cut (owner's decision, 2026-12-17): the whole G-code file is downloaded before the job starts and streamed
+from this copy, so the job finishes on its own. Its result is saved to disk until the Server confirms it (`result_ack`), and on reconnect `hello`
+names the job still running so the Server picks it up again. `stop_on_server_loss_s` > 0 brings back hold-and-reset after that many seconds offline."""
 from __future__ import annotations
 
 import asyncio
 import base64
+import json
 import platform
+import time
+from pathlib import Path
 from typing import Any
 
 from . import __version__
@@ -22,13 +29,14 @@ from .grbl.link import Link
 from .grbl.state import decode, setting
 from .logs import CutterLog
 from .net import http
+from .net.http import FetchError
 from .net.client import ServerLink, default_connect
 from .progress import progress_ticker
 
 
 class Station:
     def __init__(self, cfg: Config, log: CutterLog, *, devices: DeviceManager | None = None, camera: CameraCapture | None = None,
-                 fetch=http.fetch_gcode, upload=http.upload_diagnostics, connect=default_connect, save_config=None, loop_sleep=asyncio.sleep):
+                 fetch=http.fetch_gcode, upload=http.upload_diagnostics, connect=default_connect, save_config=None, loop_sleep=asyncio.sleep, results_path: str | Path | None = None):
         self.cfg, self.log = cfg, log
         self.devices = devices or DeviceManager(cfg, log)
         self.camera = camera or CameraCapture(cfg.camera, log)
@@ -42,7 +50,9 @@ class Station:
         self.runner: JobRunner | None = None
         self.job_id: str | None = None
         self.last_status = None
-        self._results: list[dict[str, Any]] = []   # job results not yet delivered (the socket was down)
+        #: job results the Server has not confirmed yet, saved in `results_path` so a restart of either side cannot lose them
+        self.results_path = Path(results_path) if results_path else None
+        self._results: list[dict[str, Any]] = self._load_results()
         self._loss_task: asyncio.Task | None = None
         self._loss_reason = ""
         self._stop = False
@@ -106,21 +116,68 @@ class Station:
             self._loss_task.cancel()
             self._loss_task = None
         await self.send_hello()
-        for r in list(self._results):  # results that could not be delivered while the socket was down
-            if await self.server.send(r):
-                self._results.remove(r)
+        await self.send_results()
+
+    # ------------------------------------------------------------------ results kept until the Server confirms them
+    def _load_results(self) -> list[dict[str, Any]]:
+        if not self.results_path or not self.results_path.exists():
+            return []
+        try:
+            got = json.loads(self.results_path.read_text(encoding="utf-8"))
+            return [r for r in got if isinstance(r, dict) and r.get("jobId")] if isinstance(got, list) else []
+        except (OSError, ValueError) as exc:
+            self.log.error("pending_results_unreadable", error=f"{type(exc).__name__}: {exc}")
+            return []
+
+    def _save_results(self) -> None:
+        if not self.results_path:
+            return
+        try:
+            tmp = self.results_path.with_suffix(self.results_path.suffix + ".tmp")
+            tmp.write_text(json.dumps(self._results), encoding="utf-8")
+            tmp.replace(self.results_path)  # never a half-written file if the PC loses power
+        except OSError as exc:
+            self.log.error("pending_results_not_saved", error=f"{type(exc).__name__}: {exc}")
+
+    def keep_result(self, res: dict[str, Any]) -> None:
+        self._results = ([r for r in self._results if r.get("jobId") != res["jobId"]] + [res])[-50:]  # an old Server never confirms: keep the last 50
+        self._save_results()
+
+    async def send_results(self) -> None:
+        """(Re)send every result the Server has not confirmed. Sending twice is harmless: the Server ignores a result for a finished job."""
+        for r in list(self._results):
+            if not await self.server.send(r):
+                return
+
+    def result_confirmed(self, job_id: str) -> None:
+        before = len(self._results)
+        self._results = [r for r in self._results if r.get("jobId") != job_id]
+        if len(self._results) != before:
+            self.log.info("result_confirmed", job_id=job_id)
+            self._save_results()
+
+    def running_job(self) -> str | None:
+        """The pupil's job being cut now (not a Frame), so a Server that lost track of it (a dropped connection, a restart) can pick it up."""
+        return self.job_id if self.runner is not None and self._base_state == "running" else None
 
     async def send_hello(self) -> None:
+        job = self.running_job()
         await self.server.send({"type": "hello", "cutterVersion": __version__, "grblBanner": self.banner, "grblSettings": self.settings,
-                                "state": self.state, "homed": self.homed, "devices": self.devices.describe(), "camera": self.camera.state, "host": platform.node()})
+                                "state": self.state, "homed": self.homed, "devices": self.devices.describe(), "camera": self.camera.state, "host": platform.node(),
+                                **({"jobId": job} if job else {})})
 
     def _on_disconnected(self) -> None:
-        if self.runner is not None and (self._loss_task is None or self._loss_task.done()):
+        if self.runner is None:
+            return
+        if self.cfg.stop_on_server_loss_s <= 0:  # the default: the cut carries on from our own copy of the G-code
+            self.log.warning("lost_server_keep_cutting", job_id=self.job_id)
+            return
+        if self._loss_task is None or self._loss_task.done():
             self._loss_task = asyncio.get_running_loop().create_task(self._lost_server())  # called from inside the event loop
 
     async def _lost_server(self) -> None:
-        """The Server went away during a cut: wait a short grace period for a blip, then hold and reset."""
-        await self.sleep(self.cfg.ws_loss_grace_s)
+        """Only when `stop_on_server_loss_s` > 0: the Server went away during a cut; after that long offline, hold and reset."""
+        await self.sleep(self.cfg.stop_on_server_loss_s)
         if not self.server.connected and self.runner is not None:
             self._loss_reason = "The connection to the server was lost during the cut."
             self.log.error("lost_server_during_job", job_id=self.job_id)
@@ -128,7 +185,9 @@ class Station:
 
     async def _on_message(self, msg: dict[str, Any]) -> None:
         kind = msg.get("type")
-        if kind == "run_job" or (kind == "control" and msg.get("command") == "frame"):
+        if kind == "result_ack":
+            self.result_confirmed(str(msg.get("jobId", "")))
+        elif kind == "run_job" or (kind == "control" and msg.get("command") == "frame"):
             # A job (or a frame) runs for minutes. It must not run inside the receive loop, or Stop and Pause could never be heard.
             self._spawn(self.run_job(msg) if kind == "run_job" else self.frame(msg), ack_job=str(msg.get("jobId", "")) if kind == "run_job" else None)
         elif kind == "control":
@@ -179,7 +238,7 @@ class Station:
             self.log.warning("job_refused", job_id=job_id, reason=why)
             return await self.ack(job_id, False, why)
         try:
-            text = await asyncio.to_thread(self.fetch, self.cfg, str(msg.get("gcodeUrl", "")), msg.get("gcodeSha256"))
+            text = await self.download(job_id, str(msg.get("gcodeUrl", "")), msg.get("gcodeSha256"))
         except Exception as exc:  # noqa: BLE001
             self.log.error("gcode_fetch_failed", job_id=job_id, error=str(exc))
             return await self.ack(job_id, False, str(exc))
@@ -196,6 +255,24 @@ class Station:
         await self.ack(job_id, True)
         self.log.info("job_start", job_id=job_id, lines=len(s.lines), bounds=s.bounds, material=msg.get("material"), preset_version=msg.get("presetVersion"))
         await self.start_runner(job_id, s.lines, float(msg.get("estimatedS") or 0.0), "running")
+
+    #: Waits between download attempts. All of them fit well inside the Server's wait for our answer (KERF_ACK_TIMEOUT_S, 20 s).
+    FETCH_RETRY_S = (1.0, 2.0, 4.0)
+    FETCH_BUDGET_S = 12.0
+
+    async def download(self, job_id: str, path: str, sha256: str | None) -> str:
+        """The whole G-code file, checked against its hash, before a single line goes to the laser. A blip (no answer, a cut-off download, a 5xx)
+        is tried again a few times; a refusal (403, 404) is not."""
+        t0 = time.monotonic()
+        for attempt, wait in enumerate((*self.FETCH_RETRY_S, None), 1):
+            try:
+                return await asyncio.to_thread(self.fetch, self.cfg, path, sha256)
+            except FetchError as exc:
+                if not exc.transient or wait is None or time.monotonic() - t0 + wait > self.FETCH_BUDGET_S:
+                    raise
+                self.log.warning("gcode_fetch_retry", job_id=job_id, attempt=attempt, error=str(exc))
+                await self.sleep(wait)
+        raise AssertionError("unreachable")
 
     async def start_runner(self, job_id: str, lines: list[str], estimated_s: float, state: str) -> None:
         loop = asyncio.get_running_loop()
@@ -224,9 +301,10 @@ class Station:
             outcome, message = "failed", self._loss_reason
         self.log.info("job_end", job_id=job_id, outcome=outcome, message=message, actual_s=actual)
         if state == "running":
-            res = {"type": "result", "jobId": job_id, "outcome": outcome, **({"message": message} if message else {}), "actualS": actual}
-            if not await self.server.send({"station": self.cfg.station, **res}):
-                self._results.append({"station": self.cfg.station, **res})
+            res = {"station": self.cfg.station, "type": "result", "jobId": job_id, "outcome": outcome, **({"message": message} if message else {}), "actualS": actual}
+            self.keep_result(res)  # on disk first: kept until the Server says it has it (result_ack)
+            if not await self.server.send(res):
+                self.log.warning("result_waiting_for_server", job_id=job_id, outcome=outcome)
         self.job_id = None
         if outcome == "done":
             self.set_state("idle")

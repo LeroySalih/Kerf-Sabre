@@ -5,6 +5,17 @@ import { fromJobObjects } from "./job";
 import { formatOperation, resolvePreset, type Operation, type Preset } from "./presets";
 import { describeDuration, type Extent, type QueueEntry, type StationInfo } from "./server";
 
+/**
+ * A laser whose connection dropped during a cut carries on from its own copy of the file and reports when it is back (shared 0.2.58).
+ * Stop on this page cannot reach it meanwhile, so say how to stop it.
+ */
+export const CUTTING_OFFLINE = "The connection to this laser dropped during the cut. The laser carries on by itself and reports when it is back. "
+  + "To stop it now, use the stop button on the laser itself.";
+
+/** The header's connection label. */
+export const connectionLabel = (st: StationInfo | undefined): string =>
+  st?.online ? `Connected · ${st.state ?? "…"}` : st?.currentJobId ? "Cutting offline" : "Cutter not connected";
+
 export interface StepState {
   /** What the pupil should do next, in a sentence. */
   say: string;
@@ -19,6 +30,7 @@ export interface StepState {
  */
 export function stepState(entry: QueueEntry | undefined, station: StationInfo | undefined, stationId: string, materialConfirmed: boolean): StepState {
   const none = { canFrame: false, canStart: false, framed: false };
+  if (station && !station.online && station.currentJobId) return { ...none, say: CUTTING_OFFLINE };
   if (!station || !station.online) return { ...none, say: "The Cutter on this laser PC is not connected. Ask a teacher." };
   if (station.currentJobId) return { ...none, say: "Cutting in progress." };
   if (!entry) return { ...none, say: "Nothing is waiting for this laser." };

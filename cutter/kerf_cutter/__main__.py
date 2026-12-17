@@ -58,8 +58,8 @@ def main(argv: list[str] | None = None) -> int:
         if not cfg.token:
             print("No token yet. Run once with: --url http://SERVER:8000 --token ks_... --station station-1", file=sys.stderr)
             return 2
-        station = Station(cfg, log, save_config=lambda: cfgmod.save(cfg, path))
-        print(f"Kerf Cutter {__version__}: {cfg.station} -> {cfg.server_url}   (Ctrl+C to stop; a cut in progress is held and reset)")
+        station = Station(cfg, log, save_config=lambda: cfgmod.save(cfg, path), results_path=path.resolve().parent / "pending-results.json")
+        print(f"Kerf Cutter {__version__}: {cfg.station} -> {cfg.server_url}   (Ctrl+C to stop; a cut in progress is held and reset. A lost server connection does not stop a cut.)")
         try:
             asyncio.run(station.run())
         except KeyboardInterrupt:

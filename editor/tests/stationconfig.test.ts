@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PANEL_ICONS, agentCommand, configRights, rememberedKind, shellFor } from "../src/stationconfig";
+import { PANEL_ICONS, agentCommand, configRights, rememberedKind, shellFor, stationChoices } from "../src/stationconfig";
 import { readFileSync } from "node:fs";
 
 describe("station configuration panel", () => {
@@ -28,6 +28,14 @@ describe("station configuration panel", () => {
     expect(rememberedKind("station-2", store(null))).toBe("practice");
     expect(rememberedKind("station-2", store("nonsense"))).toBe("practice");
     expect(rememberedKind("station-2", null)).toBe("practice");
+  });
+  it("the Station list holds every laser in name order and always this page's own, which it starts on", () => {
+    expect(stationChoices(["station-10", "station-2", "station-1"], "station-2")).toEqual(["station-1", "station-2", "station-10"]);
+    expect(stationChoices([], "station-3")).toEqual(["station-3"]);
+    expect(stationChoices(["station-1"], "station-3")).toEqual(["station-1", "station-3"]);
+    const src = readFileSync(new URL("../src/stationconfig.ts", import.meta.url), "utf8");
+    expect(src).toContain('el("label", {}, "Station ", target), el("label", {}, "Cutter ", kind)');
+    expect(src).toContain("makeCutterPackage(s, target.value || station,");
   });
   it("Copy, Edit and Delete are icon buttons (copy, pencil, trash) on the Cutter's row, each named for screen readers", () => {
     expect(Object.keys(PANEL_ICONS).sort()).toEqual(["copy", "pencil", "trash"]);

@@ -1,11 +1,12 @@
 // The station configuration panel at the top of a laser's Station page (staff only), and the add/edit station form.
 // It replaces the Admin site's old Stations page: the laser's details, Edit and Delete, and which Cutter runs it (Practice or
-// Creality Falcon) with a button that copies the command that starts that Cutter on this PC.
+// Creality Falcon) with a button that copies the command that starts that Cutter on this PC. The command is for this page's
+// station unless the Station list picks another; Edit and Delete are always for this page's station.
 import { infoDialog, openDialog, type DialogValue } from "./dialog";
 import { profileFromForm, stationFields } from "./machineform";
 import { btn, el, msg } from "./dom";
 import {
-  cutterCommand, cutterKinds, deleteMachine, getMachine, getMachineDoc, makeCutterPackage, putMachine,
+  cutterCommand, cutterKinds, deleteMachine, getMachine, getMachineDoc, listStations, makeCutterPackage, putMachine,
   type CutterKind, type CutterPackage, type MachineInfo, type Session, type StationInfo,
 } from "./server";
 
@@ -45,6 +46,10 @@ const KIND_KEY = (station: string) => `kerf.cutterKind.${station}`;
 export function rememberedKind(station: string, store: Pick<Storage, "getItem"> | null = safeStorage()): CutterKind {
   try { return store?.getItem(KIND_KEY(station)) === "creality-falcon" ? "creality-falcon" : "practice"; } catch { return "practice"; }
 }
+/** The stations the Cutter command can be for: every laser of the school, in name order, always including this page's own. */
+export function stationChoices(ids: readonly string[], current: string): string[] {
+  return [...new Set([current, ...ids])].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+}
 function safeStorage(): Storage | null { try { return localStorage; } catch { return null; } }
 
 /** Add a station (no `cur`) or change one. Opens the form, then saves the profile. Resolves true if something was saved. */
@@ -79,11 +84,25 @@ export function stationConfigPanel(s: Session, station: string, onDeleted: () =>
   const loadMachine = () => void getMachine(s, station).then((m) => { machine = m; }).catch(() => { /* shown as unknown */ });
   loadMachine();
 
+  // which laser the Cutter command is for: this page's station unless someone picks another (e.g. setting up a PC for a different laser)
+  const target = el("select", { "aria-label": "Which station" }, new Option(station, station)) as HTMLSelectElement;
+  const fillTargets = (ids: readonly string[]) => {
+    const keep = target.value || station;
+    target.replaceChildren(...stationChoices(ids, station).map((id) => new Option(id === station ? `${id} (this station)` : id, id)));
+    target.value = stationChoices(ids, station).includes(keep) ? keep : station;
+  };
+  fillTargets([]);
+  if (rights.cutter) void listStations(s).then((all) => fillTargets(all.map((x) => x.id))).catch(() => { /* this station only */ });
   const kind = el("select", { "aria-label": "Which Cutter" },
     new Option("Practice: behaves like a laser, cuts nothing", "practice"),
     new Option("Creality Falcon: runs the real laser (Windows PC)", "creality-falcon")) as HTMLSelectElement;
   kind.value = rememberedKind(station);
-  kind.addEventListener("change", () => { try { localStorage.setItem(KIND_KEY(station), kind.value); } catch { /* fine */ } out.replaceChildren(); });
+  target.addEventListener("change", () => {
+    const k = rememberedKind(target.value);
+    if (!(kind.options[1] as HTMLOptionElement).disabled || k === "practice") kind.value = k;
+    out.replaceChildren();
+  });
+  kind.addEventListener("change", () => { try { localStorage.setItem(KIND_KEY(target.value), kind.value); } catch { /* fine */ } out.replaceChildren(); });
   const url = el("input", { type: "text", value: s.baseUrl || location.origin, "aria-label": "Server address", style: "min-width:18em" }) as HTMLInputElement;
   const out = el("div", { class: "st-cfg-out" });
 
@@ -98,7 +117,7 @@ export function stationConfigPanel(s: Session, station: string, onDeleted: () =>
   const copy = iconBtn("copy", "Copy the command to run the Cutter", () => void (async () => {
     copy.disabled = true;
     try {
-      const p = await makeCutterPackage(s, station, kind.value as CutterKind);
+      const p = await makeCutterPackage(s, target.value || station, kind.value as CutterKind);
       const base = (url.value.trim() || location.origin).replace(/\/+$/, "");
       const cmd = agentCommand(base, p, navigator.platform || navigator.userAgent);
       let copied = false;
@@ -113,7 +132,7 @@ export function stationConfigPanel(s: Session, station: string, onDeleted: () =>
         el("p", { class: "hint" }, falcon
           ? "Close LightBurn, LaserGRBL and any Creality software first: only one program can use the laser's USB port. After the first run, double-click run_cutter.bat instead."
           : "The practice Cutter needs Python 3.11 or newer and, once: python -m pip install websockets"),
-        el("p", { class: "hint" }, `The command holds a new token for ${station}: keep it private. Each press makes a new one; old ones work until revoked on the Station tokens page.`));
+        el("p", { class: "hint" }, `The command holds a new token for ${p.station}: keep it private. Each press makes a new one; old ones work until revoked on the Station tokens page.`));
       if (!copied) text.select();
     } catch (e) { out.replaceChildren(el("p", { class: "st-error", role: "alert" }, msg(e))); }
     copy.disabled = false;
@@ -132,7 +151,7 @@ export function stationConfigPanel(s: Session, station: string, onDeleted: () =>
   const tools = [...(rights.edit ? [edit] : []), ...(rights.remove ? [del] : [])];
   box.append(summary, status,
     ...(rights.cutter
-      ? [el("div", { class: "st-cfg-row" }, el("label", {}, "Cutter ", kind), el("label", {}, "Server address ", url), copy, ...tools), out]
+      ? [el("div", { class: "st-cfg-row" }, el("label", {}, "Station ", target), el("label", {}, "Cutter ", kind), el("label", {}, "Server address ", url), copy, ...tools), out]
       : [el("p", { class: "hint" }, "Only a school admin can choose the Cutter and copy the command that starts it."), ...(tools.length ? [el("div", { class: "st-cfg-row" }, ...tools)] : [])]));
 
   const update = (st: StationInfo | undefined, listed = true) => {
